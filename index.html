@@ -2838,7 +2838,7 @@ function importRecoveryMerge(data,input){
   }).catch(function(err){
     console.warn('Cloud-Speichern nach Wiederherstellung fehlgeschlagen:',err);
     if(input)input.value='';
-    alert('Wiederherstellung lokal abgeschlossen. Cloud-Synchronisierung wird erneut versucht.\n\nBerichte ergänzt: '+reportsAdded+'\nFotos ergänzt: '+photosAdded);
+    alert('Wiederherstellung lokal abgeschlossen. Cloud-Synchronisierung nicht bestätigt. Bitte Backup sichern.\n\nBerichte ergänzt: '+reportsAdded+'\nFotos ergänzt: '+photosAdded);
     location.reload();
   });
   return true;
@@ -2875,7 +2875,7 @@ function importBackup(event){
       }).catch(function(err){
         console.warn('Cloud-Speichern nach Import fehlgeschlagen:',err);
         if(input)input.value='';
-        alert('Backup lokal importiert. Cloud-Synchronisierung wird erneut versucht.');
+        alert('Backup lokal importiert. Cloud-Synchronisierung nicht bestätigt. Bitte Backup sichern.');
         location.reload();
       });
     }catch(err){
@@ -3186,7 +3186,8 @@ function pushToCloud(){
       if(!snap.exists||!completeSyncPayload(snap.data())||syncSignature(snap.data())!==syncSignature(expected)){
         throw new Error('SYNC_CONFLICT');
       }
-      tx.set(docRef,Object.assign({},candidate,{savedAt:firebase.firestore.FieldValue.serverTimestamp()}),{merge:true});
+      // update replaces top-level business fields while preserving unrelated draft fields.
+      tx.update(docRef,Object.assign({},candidate,{savedAt:new Date().toISOString()}));
     });
   }).then(function(){
     cloudBaseline=candidate;
@@ -3196,20 +3197,22 @@ function pushToCloud(){
     blockCloudSync(err.message==='SYNC_CONFLICT'?'Serverstand wurde parallel verändert. Lokalen Stand sichern und Konflikt prüfen.':'Schreibvorgang nicht bestätigt. Keine automatische Wiederholung.');
     return false;
   }).then(function(ok){
-    cloudWriteInFlight=false;
     updateCloudBadge();
     if(ok){
       // Check the server again; a concurrent edit may have arrived while writing.
       return docRef.get({source:'server'}).then(function(snap){
         if(!snap.exists||syncSignature(snap.data())!==syncSignature(cloudBaseline)){
+          cloudWriteInFlight=false;
           blockCloudSync('Serverstand nach Speicherung verändert. Manuelle Konfliktprüfung erforderlich.');
           return false;
         }
+        cloudWriteInFlight=false;
         lastCloudSavedAt=formatCloudTimestamp(snap.data().savedAt);
         if(pendingCloudPush){pendingCloudPush=false;return pushToCloud();}
         return true;
-      }).catch(function(){return blockCloudSync('Serverstand nach Speicherung nicht überprüfbar.');});
+      }).catch(function(){cloudWriteInFlight=false;return blockCloudSync('Serverstand nach Speicherung nicht überprüfbar.');});
     }
+    cloudWriteInFlight=false;
     return false;
   });
 }
