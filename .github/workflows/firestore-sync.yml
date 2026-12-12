@@ -1,0 +1,17 @@
+name: Firestore sync regression
+on:
+  pull_request:
+  push:
+    branches:
+      - fix/firestore-data-loss-2026-12
+permissions:
+  contents: read
+jobs:
+  sync:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: node --test tests/firestore-sync.test.cjs
