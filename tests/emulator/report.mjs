@@ -2,7 +2,7 @@
 const lines = [];
 let failed = 0;
 export async function step(name, fn) {
-  try { const info = await fn(); lines.push('PASS ' + name + (info ? ' [' + info + ']' : '')); }
+  try { const info = await fn(); lines.push('PASS ' + name + (typeof info === 'string' ? ' [' + info + ']' : '')); }
   catch (e) { failed++; lines.push('FAIL ' + name + ': ' + String(e && e.message || e).split('\n')[0].slice(0, 250)); }
   console.log(lines[lines.length - 1]);
 }

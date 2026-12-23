@@ -25,15 +25,24 @@ const importFile = { recoveryMode: 'merge', employees: [{ vn: 'Anna', nl: 'Eins'
 
 const browsers = { chromium: await chromium.launch(), webkit: await webkit.launch() };
 const pageErrors = [];
+const APP = 'http://localhost:5055/';
 async function device(engine, opts) {
   const context = await browsers[engine].newContext({ ...opts, acceptDownloads: true, serviceWorkers: 'block' });
-  await context.route(/(firestore|firebaseio|identitytoolkit)\.(googleapis\.)?com/, r => r.abort());
-  await context.route('http://app.test/**', r => r.request().url() === 'http://app.test/' ? r.fulfill({ contentType: 'text/html; charset=utf-8', body: html }) : r.abort());
+  // Origin must be loopback: Chromium blocks other origins from reaching the emulator on 127.0.0.1.
+  await context.route('**/*', r => {
+    const u = new URL(r.request().url());
+    if (u.href === APP) return r.fulfill({ contentType: 'text/html; charset=utf-8', body: html });
+    if ((u.hostname === '127.0.0.1' && u.port === '8080') || u.hostname === 'cdnjs.cloudflare.com' || (u.hostname === 'www.gstatic.com' && u.pathname.startsWith('/firebasejs/'))) return r.continue();
+    return r.abort();
+  });
   const page = await context.newPage();
   page.on('pageerror', err => pageErrors.push(err.message));
   page.on('dialog', d => d.accept(d.type() === 'prompt' ? 'LÖSCHEN' : undefined));
-  await page.goto('http://app.test/');
-  await page.waitForFunction(() => window.cloudSynced === true, null, { timeout: 30000 });
+  const log = [];
+  page.on('console', m => { if (m.type() === 'error' || m.type() === 'warning') log.push(m.text().slice(0, 120)); });
+  await page.goto(APP);
+  await page.waitForFunction(() => window.cloudSynced === true, null, { timeout: 30000 })
+    .catch(async () => { throw new Error('no sync: ' + await page.evaluate(() => cloudConflict || String(window.firebaseReady)) + ' | ' + log.slice(0, 2).join(' | ').replace(/\n/g, ' ')); });
   return { context, page };
 }
 const count = p => p.evaluate(() => [employees.length, baustellen.length, entries.length, arbeitsberichte.length].join('/'));
