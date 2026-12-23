@@ -1,5 +1,6 @@
 // Runs the real index.html against the Firestore emulator (project demo-az). Never touches a real project.
 import fs from 'node:fs';
+import http from 'node:http';
 import assert from 'node:assert/strict';
 import { chromium, webkit, devices } from 'playwright';
 import { initializeTestEnvironment } from '@firebase/rules-unit-testing';
@@ -26,13 +27,13 @@ const importFile = { recoveryMode: 'merge', employees: [{ vn: 'Anna', nl: 'Eins'
 const browsers = { chromium: await chromium.launch(), webkit: await webkit.launch() };
 const pageErrors = [];
 const APP = 'http://localhost:5055/';
+const server = http.createServer((q, res) => { if (q.url !== '/') { res.writeHead(404); return res.end(); } res.writeHead(200, { 'content-type': 'text/html; charset=utf-8' }); res.end(html); }).listen(5055);
 async function device(engine, opts) {
   const context = await browsers[engine].newContext({ ...opts, acceptDownloads: true, serviceWorkers: 'block' });
-  // Origin must be loopback: Chromium blocks other origins from reaching the emulator on 127.0.0.1.
-  await context.route('**/*', r => {
+  // Only non-loopback requests are intercepted: intercepting emulator traffic breaks its CORS preflight.
+  await context.route(u => u.hostname !== '127.0.0.1' && u.hostname !== 'localhost', r => {
     const u = new URL(r.request().url());
-    if (u.href === APP) return r.fulfill({ contentType: 'text/html; charset=utf-8', body: html });
-    if ((u.hostname === '127.0.0.1' && u.port === '8080') || u.hostname === 'cdnjs.cloudflare.com' || (u.hostname === 'www.gstatic.com' && u.pathname.startsWith('/firebasejs/'))) return r.continue();
+    if (u.hostname === 'cdnjs.cloudflare.com' || (u.hostname === 'www.gstatic.com' && u.pathname.startsWith('/firebasejs/'))) return r.continue();
     return r.abort();
   });
   const page = await context.newPage();
@@ -112,4 +113,5 @@ await step('device that never saw the data cannot empty the cloud', async () => 
 });
 await step('no script errors', async () => assert.deepEqual(pageErrors, []));
 await Promise.all(Object.values(browsers).map(b => b.close()));
+server.close();
 finish('App against emulator');
