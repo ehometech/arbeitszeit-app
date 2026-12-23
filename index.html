@@ -1295,6 +1295,7 @@ input:focus,select:focus,textarea:focus{border-color:#2563eb;box-shadow:0 0 0 3p
       <div class="sec">Datenverwaltung</div>
       <div class="brow">
         <button class="btn" onclick="exportBackup()">⬇ Backup</button>
+        <button class="btn" onclick="exportRecoveryCopy()">⬇ Vorherigen Stand retten</button>
         <label for="importFile" class="btn" style="cursor:pointer">⬆ Import</label>
         <input type="file" id="importFile" accept="application/json,.json" style="position:absolute;width:1px;height:1px;opacity:0;overflow:hidden;clip:rect(0,0,0,0);white-space:nowrap" onchange="importBackup(event)">
       </div>
@@ -1430,7 +1431,11 @@ var firebaseReady=false;
 var cloudSynced=false; // becomes true only AFTER the first real snapshot (or confirmed-empty doc) is received -- prevents pushing default/local-only data over real cloud data before it has loaded
 var docRef=null;
 var applyingSnapshot=false;
-var saveLock=0;
+var cloudBaseline=null;
+var cloudConflict='';
+var cloudWriteInFlight=false;
+var localRecordFound=false;
+var recoveryStorageKey=STORAGE_KEY+'_before_replacement';
 var cloudProtDraft=null; // Protokoll-Entwurf zusätzlich in Firestore für geräteübergreifendes Arbeiten
 var localSavedAt=null; // Zeitstempel des zuletzt lokal gespeicherten Datenstands (ISO-String)
 var pendingCloudPush=false; // true, wenn lokal gespeichert wurde, bevor die Cloud-Verbindung bereit/synchron war -> Push nachholen sobald möglich
@@ -2825,15 +2830,15 @@ function importRecoveryMerge(data,input){
     reportsAdded++;
   });
 
-  saveLocal();
-  Promise.resolve(pushToCloud()).then(function(){
+  if(!retainRecoveryCopy()||!saveLocal()){alert('Lokale Wiederherstellung nicht gesichert. Bitte Backup exportieren.');return false;}
+  Promise.resolve(pushToCloud()).then(function(ok){
     if(input)input.value='';
-    alert('✅ Wiederherstellung abgeschlossen.\n\nBerichte ergänzt: '+reportsAdded+'\nFotos ergänzt: '+photosAdded+'\nBereits vorhandene Berichte übersprungen: '+reportsSkipped+'\n\nBestehende aktuelle Daten wurden nicht ersetzt.');
-    location.reload();
+    alert((ok?'✅ Wiederherstellung in der Cloud bestätigt.':'Nur lokal wiederhergestellt – Cloud nicht bestätigt.')+'\n\nBerichte ergänzt: '+reportsAdded+'\nFotos ergänzt: '+photosAdded+'\nBereits vorhandene Berichte übersprungen: '+reportsSkipped+'\n\nBestehende aktuelle Daten wurden nicht ersetzt.');
+    if(ok)location.reload();else refreshAll();
   }).catch(function(err){
     console.warn('Cloud-Speichern nach Wiederherstellung fehlgeschlagen:',err);
     if(input)input.value='';
-    alert('Wiederherstellung lokal abgeschlossen. Cloud-Synchronisierung wird erneut versucht.\n\nBerichte ergänzt: '+reportsAdded+'\nFotos ergänzt: '+photosAdded);
+    alert('Wiederherstellung lokal abgeschlossen. Cloud-Synchronisierung nicht bestätigt. Bitte Backup sichern.\n\nBerichte ergänzt: '+reportsAdded+'\nFotos ergänzt: '+photosAdded);
     location.reload();
   });
   return true;
@@ -2847,7 +2852,9 @@ function importBackup(event){
   reader.onload=function(e){
     try{
       var data=JSON.parse(e.target.result);
+      if(!retainRecoveryCopy()){alert('Vorheriger Stand konnte nicht gesichert werden. Import abgebrochen.');return;}
       if(data.recoveryMode==='merge'){importRecoveryMerge(data,input);return;}
+      if(!completeSyncPayload(data)||suspiciousClear(currentSyncPayload(),data)){alert('Backup unvollständig oder enthält leere bisher gefüllte Listen. Import abgebrochen.');return;}
       if(data.APP_PIN)APP_PIN=data.APP_PIN;
       if(Array.isArray(data.employees))employees=data.employees;
       if(Array.isArray(data.entries))entries=data.entries;
@@ -2860,15 +2867,15 @@ function importBackup(event){
       if(Array.isArray(data.arbeitsberichte))arbeitsberichte=data.arbeitsberichte;
       if(Array.isArray(data.dokumente))dokumente=data.dokumente;
       // Sofort lokal sichern. Cloud-Sync läuft danach; das verhindert Datenverlust bei langsamer Verbindung.
-      saveLocal();
-      Promise.resolve(pushToCloud()).then(function(){
+      if(!saveLocal()){alert('Backup konnte nicht lokal gespeichert werden.');return;}
+      Promise.resolve(pushToCloud()).then(function(ok){
         if(input)input.value='';
-        alert('Backup erfolgreich importiert.');
-        location.reload();
+        alert(ok?'Backup importiert und Cloud bestätigt.':'Backup nur lokal importiert. Cloud nicht bestätigt; nicht neu laden.');
+        if(ok)location.reload();else refreshAll();
       }).catch(function(err){
         console.warn('Cloud-Speichern nach Import fehlgeschlagen:',err);
         if(input)input.value='';
-        alert('Backup lokal importiert. Cloud-Synchronisierung wird erneut versucht.');
+        alert('Backup lokal importiert. Cloud-Synchronisierung nicht bestätigt. Bitte Backup sichern.');
         location.reload();
       });
     }catch(err){
@@ -3064,16 +3071,83 @@ function storageWorks(){
   try{var t='__test__';localStorage.setItem(t,'1');localStorage.removeItem(t);return true;}
   catch(err){return false;}
 }
+// Compare complete business state, not device clocks. Drafts are separate fields.
+var SYNC_FIELDS=['APP_PIN','employees','entries','fotos','firma','baustellen','timers','protokolle','komponentenDB','arbeitsberichte','dokumente'];
+var SYNC_ARRAYS=['employees','entries','fotos','baustellen','protokolle','arbeitsberichte','dokumente'];
+function canonicalSync(value){
+  if(Array.isArray(value))return value.map(canonicalSync);
+  if(value!==null&&typeof value==='object'){
+    var ordered={};
+    Object.keys(value).sort().forEach(function(k){ordered[k]=canonicalSync(value[k]);});
+    return ordered;
+  }
+  return value;
+}
+function syncPayload(data){
+  var out={};
+  SYNC_FIELDS.forEach(function(k){if(Object.prototype.hasOwnProperty.call(data,k))out[k]=data[k];});
+  return out;
+}
+function currentSyncPayload(){
+  return JSON.parse(JSON.stringify({APP_PIN:APP_PIN,employees:employees,entries:entries,fotos:fotos,firma:firma,baustellen:baustellen,timers:timers,protokolle:protokolle,komponentenDB:komponentenDB,arbeitsberichte:arbeitsberichte,dokumente:dokumente}));
+}
+function syncSignature(data){return JSON.stringify(canonicalSync(syncPayload(data)));}
+function completeSyncPayload(data){
+  return !!data&&SYNC_ARRAYS.every(function(k){return Array.isArray(data[k]);})&&
+    ['firma','timers','komponentenDB'].every(function(k){return !!data[k]&&typeof data[k]==='object'&&!Array.isArray(data[k]);})&&
+    typeof data.APP_PIN==='string';
+}
+function suspiciousClear(before,after){
+  return SYNC_ARRAYS.some(function(k){return Array.isArray(before[k])&&before[k].length>0&&Array.isArray(after[k])&&after[k].length===0;});
+}
+function blockCloudSync(reason){
+  cloudConflict=reason;
+  cloudSynced=false;
+  pendingCloudPush=false;
+  updateCloudBadge();
+  console.warn('Cloud-Schutz: '+reason);
+  return false;
+}
+function retainRecoveryCopy(){
+  try{
+    var raw=localStorage.getItem(STORAGE_KEY);
+    if(raw&&!localStorage.getItem(recoveryStorageKey))localStorage.setItem(recoveryStorageKey,raw);
+    return true;
+  }catch(err){console.warn('Lokale Sicherung fehlgeschlagen:',err);return false;}
+}
+function exportRecoveryCopy(){
+  try{
+    var raw=localStorage.getItem(recoveryStorageKey);
+    if(!raw){alert('Keine vorherige lokale Sicherung vorhanden. Nutze den normalen Backup-Export.');return;}
+    var blob=new Blob([raw],{type:'application/json'});
+    var url=URL.createObjectURL(blob),a=document.createElement('a');
+    a.href=url;a.download='arbeitszeit-rettung-vorher.json';a.click();
+    setTimeout(function(){URL.revokeObjectURL(url);},1000);
+  }catch(err){alert('Sicherung konnte nicht gelesen werden.');}
+}
 function saveLocal(){
   try{
+    var data=currentSyncPayload();
     localSavedAt=new Date().toISOString();
-    localStorage.setItem(STORAGE_KEY,JSON.stringify({APP_PIN:APP_PIN,employees:employees,entries:entries,fotos:fotos,firma:firma,baustellen:baustellen,timers:timers,protokolle:protokolle,komponentenDB:komponentenDB,arbeitsberichte:arbeitsberichte,dokumente:dokumente,savedAt:localSavedAt}));
-  }catch(err){}
+    data.savedAt=localSavedAt;
+    localStorage.setItem(STORAGE_KEY,JSON.stringify(data));
+    localRecordFound=true;
+    return true;
+  }catch(err){
+    blockCloudSync('Lokaler Speicher fehlgeschlagen. Daten sofort als Backup exportieren.');
+    return false;
+  }
+}
+function applySyncPayload(data){
+  APP_PIN=data.APP_PIN;employees=data.employees;entries=data.entries;fotos=data.fotos;
+  firma=data.firma;baustellen=data.baustellen;timers=data.timers;protokolle=data.protokolle;
+  komponentenDB=data.komponentenDB;arbeitsberichte=data.arbeitsberichte;dokumente=data.dokumente;
 }
 function loadLocal(){
   try{
     var raw=localStorage.getItem(STORAGE_KEY);
     if(!raw)return;
+    localRecordFound=true;
     var data=JSON.parse(raw);
     if(data.APP_PIN)APP_PIN=data.APP_PIN;
     if(Array.isArray(data.employees))employees=data.employees;
@@ -3087,25 +3161,63 @@ function loadLocal(){
     if(Array.isArray(data.arbeitsberichte))arbeitsberichte=data.arbeitsberichte;
     if(Array.isArray(data.dokumente))dokumente=data.dokumente;
     if(data.savedAt)localSavedAt=data.savedAt;
-  }catch(err){}
+  }catch(err){blockCloudSync('Lokaler Datenbestand kann nicht gelesen werden.');}
 }
 function saveData(){
-  saveLocal();
-  saveLock=Date.now()+30000;
+  if(!retainRecoveryCopy()){blockCloudSync('Vorheriger lokaler Stand konnte nicht gesichert werden.');return Promise.resolve(false);}
+  if(!saveLocal())return Promise.resolve(false);
   return pushToCloud();
 }
 function pushToCloud(){
-  if(firebaseReady && cloudSynced && docRef && !applyingSnapshot){
-    pendingCloudPush=false;
-    var ts=localSavedAt||new Date().toISOString();
-    return docRef.set({APP_PIN:APP_PIN,employees:employees,entries:entries,fotos:fotos,firma:firma,baustellen:baustellen,timers:timers,protokolle:protokolle,komponentenDB:komponentenDB,arbeitsberichte:arbeitsberichte,dokumente:dokumente,savedAt:ts})
-      .then(function(){lastCloudSyncAt=new Date();updateCloudBadge();return true;})
-      .catch(function(e){console.warn('Cloud-Speichern fehlgeschlagen:',e);pendingCloudPush=true;updateCloudBadge();throw e;});
+  if(cloudConflict||!firebaseReady||!cloudSynced||!docRef||!cloudBaseline||applyingSnapshot||!isOnline){
+    // No implicit retry before a verified server baseline.
+    return Promise.resolve(false);
   }
-  // Cloud ist noch nicht bereit/synchron: Push nicht verloren gehen lassen, sondern nachholen,
-  // sobald die Verbindung steht (siehe initFirebase/onSnapshot).
-  if(!applyingSnapshot)pendingCloudPush=true;
-  return Promise.resolve(false);
+  if(cloudWriteInFlight){pendingCloudPush=true;return Promise.resolve(false);}
+  var expected=cloudBaseline, candidate=currentSyncPayload();
+  if(!completeSyncPayload(candidate)||suspiciousClear(expected,candidate)){
+    return Promise.resolve(blockCloudSync('Verdächtige vollständige Leerung einer Datenliste. Backup und manuelle Prüfung erforderlich.'));
+  }
+  if(syncSignature(expected)===syncSignature(candidate))return Promise.resolve(true);
+  cloudWriteInFlight=true;
+  pendingCloudPush=false;
+  return docRef.firestore.runTransaction(function(tx){
+    return tx.get(docRef).then(function(snap){
+      if(!snap.exists||!completeSyncPayload(snap.data())||syncSignature(snap.data())!==syncSignature(expected)){
+        throw new Error('SYNC_CONFLICT');
+      }
+      // update replaces top-level business fields while preserving unrelated draft fields.
+      tx.update(docRef,Object.assign({},candidate,{savedAt:new Date().toISOString()}));
+    });
+  }).then(function(){
+    cloudBaseline=candidate;
+    lastCloudSyncAt=new Date();
+    return true;
+  }).catch(function(err){
+    blockCloudSync(err.message==='SYNC_CONFLICT'?'Serverstand wurde parallel verändert. Lokalen Stand sichern und Konflikt prüfen.':'Schreibvorgang nicht bestätigt. Keine automatische Wiederholung.');
+    return false;
+  }).then(function(ok){
+    updateCloudBadge();
+    if(ok){
+      // Check the server again; a concurrent edit may have arrived while writing.
+      return docRef.get({source:'server'}).then(function(snap){
+        if(!snap.exists||syncSignature(snap.data())!==syncSignature(cloudBaseline)){
+          cloudWriteInFlight=false;
+          blockCloudSync('Serverstand nach Speicherung verändert. Manuelle Konfliktprüfung erforderlich.');
+          return false;
+        }
+        cloudWriteInFlight=false;
+        lastCloudSavedAt=formatCloudTimestamp(snap.data().savedAt);
+        if(pendingCloudPush){pendingCloudPush=false;return pushToCloud();}
+        return true;
+      }).catch(function(){cloudWriteInFlight=false;return blockCloudSync('Serverstand nach Speicherung nicht überprüfbar.');});
+    }
+    cloudWriteInFlight=false;
+    return false;
+  });
+}
+function formatCloudTimestamp(v){
+  return v&&typeof v.toDate==='function'?v.toDate().toISOString():(v||null);
 }
 function refreshAll(){
   // Ein geöffnetes Arbeitsbericht-Formular darf durch eingehende Firebase-Snapshots nicht
@@ -3142,6 +3254,7 @@ var lastCloudSavedAt=null; // "savedAt"-Feld aus dem zuletzt empfangenen Cloud-D
 function updateCloudBadge(){
   var dot=document.getElementById('cloudDot'),txt=document.getElementById('cloudStatusText');
   if(!dot||!txt)return;
+  if(cloudConflict){dot.textContent='🔴';txt.textContent='Cloud-Schutz aktiv – '+cloudConflict;return;}
   if(!isFirebaseConfigured()){dot.textContent='⚪';txt.textContent='Keine Cloud konfiguriert (nur lokal auf diesem Gerät)';return;}
   if(!isOnline){dot.textContent='🔴';txt.textContent='Offline — Protokolle/Einträge liegen nur lokal, bis wieder Internet da ist';return;}
   if(firebaseReady&&cloudSynced){
@@ -3158,6 +3271,7 @@ function showCloudDetail(){
     'Firebase konfiguriert: '+(isFirebaseConfigured()?'Ja':'Nein'),
     'Internetverbindung: '+(isOnline?'Ja':'Nein'),
     'Mit Cloud verbunden: '+(firebaseReady&&cloudSynced?'Ja':'Nein'),
+    'Schutzstatus: '+(cloudConflict||'kein Konflikt erkannt'),
     'Zuletzt synchronisiert: '+(lastCloudSyncAt?lastCloudSyncAt.toLocaleString('de-DE'):'noch nie'),
     'Zeitstempel im Cloud-Dokument: '+(lastCloudSavedAt||'—'),
     'Protokolle (lokal auf diesem Gerät): '+protokolle.length,
@@ -3165,7 +3279,7 @@ function showCloudDetail(){
   ];
   alert('Cloud-Status\n\n'+lines.join('\n')+'\n\nWenn „Zuletzt synchronisiert" hier und auf dem anderen Gerät stark auseinanderliegt oder „Mit Cloud verbunden: Nein" steht, wurden Änderungen noch nicht geteilt.');
 }
-window.addEventListener('online',function(){setTimeout(function(){updateCloudBadge();if(pendingCloudPush)pushToCloud();},300);});
+window.addEventListener('online',function(){updateCloudBadge();});
 window.addEventListener('offline',updateCloudBadge);
 setInterval(updateCloudBadge,10000);
 function initFirebase(){
@@ -3176,59 +3290,40 @@ function initFirebase(){
     docRef=db.collection('arbeitszeit').doc(COMPANY_ID);
     firebaseReady=true;
     updateCloudBadge();
-    docRef.onSnapshot(function(snap){
-      if(Date.now()<saveLock){ cloudSynced=true;lastCloudSyncAt=new Date();updateCloudBadge(); pushToCloud(); return; }
-      if(snap.exists){
-        var d=snap.data();
-        // Zeitstempel-Vergleich: eine ältere/gleich alte Cloud-Kopie darf niemals neuere lokale
-        // Daten (z.B. gerade gespeichertes Protokoll) überschreiben. Nur eine wirklich neuere
-        // Cloud-Version wird übernommen; sonst wird stattdessen der lokale Stand hochgeladen.
-        var cloudTime=d.savedAt?new Date(d.savedAt).getTime():0;
-        var localTime=localSavedAt?new Date(localSavedAt).getTime():0;
-        if(cloudTime>localTime){
-          // Index vor dem Ersetzen des Arrays über die stabile Berichts-ID merken. Andere Geräte
-          // können Berichte hinzufügen/löschen und dadurch alle Array-Indizes verschieben.
-          var openBerichtId=(editingBerichtIdx>=0&&arbeitsberichte[editingBerichtIdx])?arbeitsberichte[editingBerichtIdx].id:null;
-          applyingSnapshot=true;
-          if(d.APP_PIN)APP_PIN=d.APP_PIN;
-          if(Array.isArray(d.employees))employees=d.employees;
-          if(Array.isArray(d.entries))entries=d.entries;
-          if(Array.isArray(d.fotos))fotos=d.fotos;
-          if(Array.isArray(d.baustellen))baustellen=d.baustellen;
-          if(d.timers)timers=d.timers;
-          if(d.firma)firma=d.firma;
-          if(Array.isArray(d.protokolle))protokolle=d.protokolle;
-          if(d.komponentenDB)komponentenDB=Object.assign({module:[],wr:[],speicher:[],zsk:[],material:[],wallbox:[],geschosse:[]},d.komponentenDB);
-          if(Array.isArray(d.arbeitsberichte))arbeitsberichte=d.arbeitsberichte;
-          if(openBerichtId!=null){
-            editingBerichtIdx=arbeitsberichte.findIndex(function(b){return String(b&&b.id)===String(openBerichtId);});
-          }
-          if(Array.isArray(d.dokumente))dokumente=d.dokumente;
-          cloudProtDraft=d.protDraft||null;
-          cloudBerichtDraft=d.berichtDraft||null;
-          applyingSnapshot=false;
-          cloudSynced=true;
-          lastCloudSyncAt=new Date();
-          lastCloudSavedAt=d.savedAt||null;
-          updateCloudBadge();
-          saveLocal();
-          refreshAll();
-        } else {
-          // Lokaler Stand ist genauso aktuell oder neuer (z.B. lokal gespeichert, aber Push
-          // ist zuvor nicht durchgekommen) -> Cloud NICHT über lokale Daten legen, sondern
-          // umgekehrt den lokalen Stand jetzt in die Cloud schreiben.
-          cloudSynced=true;
-          lastCloudSyncAt=new Date();
-          lastCloudSavedAt=d.savedAt||null;
-          updateCloudBadge();
-          pushToCloud();
-        }
-      } else {
-        cloudSynced=true;
-        lastCloudSyncAt=new Date();
-        updateCloudBadge();
-        pushToCloud();
+    docRef.onSnapshot({includeMetadataChanges:true},function(snap){
+      if(snap.metadata.fromCache||snap.metadata.hasPendingWrites||cloudConflict||cloudWriteInFlight)return;
+      if(!snap.exists||!completeSyncPayload(snap.data())){
+        blockCloudSync('Cloud-Dokument fehlt oder ist unvollständig. Keine automatische Initialisierung.');
+        return;
       }
+      var data=snap.data(), incoming=syncPayload(data), local=currentSyncPayload();
+      var same=syncSignature(local)===syncSignature(incoming);
+      if(!same){
+        if((!cloudBaseline&&localRecordFound)||
+           (cloudBaseline&&syncSignature(local)!==syncSignature(cloudBaseline))||
+           (localRecordFound&&suspiciousClear(local,incoming))){
+          blockCloudSync('Lokaler und Cloud-Datenstand weichen ab. Keine automatische Überschreibung.');
+          return;
+        }
+        if(!retainRecoveryCopy()){blockCloudSync('Vorheriger lokaler Stand konnte nicht gesichert werden.');return;}
+        var openBerichtId=(editingBerichtIdx>=0&&arbeitsberichte[editingBerichtIdx])?arbeitsberichte[editingBerichtIdx].id:null;
+        applyingSnapshot=true;
+        applySyncPayload(JSON.parse(JSON.stringify(incoming)));
+        if(openBerichtId!=null)editingBerichtIdx=arbeitsberichte.findIndex(function(b){return String(b&&b.id)===String(openBerichtId);});
+        if(!saveLocal()){
+          applySyncPayload(local);
+          applyingSnapshot=false;
+          return;
+        }
+        applyingSnapshot=false;
+      }
+      cloudBaseline=JSON.parse(JSON.stringify(incoming));
+      cloudProtDraft=data.protDraft||null;
+      cloudBerichtDraft=data.berichtDraft||null;
+      cloudSynced=true;
+      lastCloudSyncAt=new Date();
+      lastCloudSavedAt=formatCloudTimestamp(data.savedAt);
+      refreshAll();
     }, function(err){
       console.warn('Firestore-Verbindung:',err);
       firebaseReady=false;
@@ -3370,7 +3465,7 @@ function saveProtDraft(){
   try{localStorage.setItem('az_prot_draft',JSON.stringify(draft));}catch(e){}
   cloudProtDraft=draft;
   if(firebaseReady&&cloudSynced&&docRef){
-    return docRef.set({protDraft:draft,protDraftSavedAt:new Date().toISOString()},{merge:true})
+    return docRef.update({protDraft:draft,protDraftSavedAt:new Date().toISOString()})
       .then(function(){renderProtokollListe();return true;})
       .catch(function(e){console.warn('Cloud-Entwurf konnte nicht gespeichert werden:',e);return false;});
   }
@@ -3391,7 +3486,7 @@ function clearProtDraft(){
   try{localStorage.removeItem('az_prot_draft');}catch(e){}
   cloudProtDraft=null;
   if(firebaseReady&&cloudSynced&&docRef){
-    return docRef.set({protDraft:firebase.firestore.FieldValue.delete(),protDraftSavedAt:firebase.firestore.FieldValue.delete()},{merge:true})
+    return docRef.update({protDraft:firebase.firestore.FieldValue.delete(),protDraftSavedAt:firebase.firestore.FieldValue.delete()})
       .catch(function(e){console.warn('Cloud-Entwurf konnte nicht gelöscht werden:',e);});
   }
   return Promise.resolve();
@@ -5680,7 +5775,7 @@ function saveBerichtDraft(){
   try{localStorage.setItem('az_bericht_draft',JSON.stringify(draft));}catch(e){}
   cloudBerichtDraft=draft;
   if(firebaseReady&&cloudSynced&&docRef){
-    return docRef.set({berichtDraft:draft,berichtDraftSavedAt:new Date().toISOString()},{merge:true})
+    return docRef.update({berichtDraft:draft,berichtDraftSavedAt:new Date().toISOString()})
       .then(function(){return true;})
       .catch(function(e){console.warn('Cloud-Entwurf (Bericht) konnte nicht gespeichert werden:',e);return false;});
   }
@@ -5728,7 +5823,7 @@ function clearBerichtDraft(){
   try{localStorage.removeItem('az_bericht_draft');}catch(e){}
   cloudBerichtDraft=null;
   if(firebaseReady&&cloudSynced&&docRef){
-    return docRef.set({berichtDraft:firebase.firestore.FieldValue.delete(),berichtDraftSavedAt:firebase.firestore.FieldValue.delete()},{merge:true})
+    return docRef.update({berichtDraft:firebase.firestore.FieldValue.delete(),berichtDraftSavedAt:firebase.firestore.FieldValue.delete()})
       .catch(function(e){console.warn('Cloud-Entwurf (Bericht) konnte nicht gelöscht werden:',e);});
   }
   return Promise.resolve();
@@ -6037,7 +6132,9 @@ function saveBeforePageLeave(){
     var active=document.querySelector('.tab.active');
     saveNavigationState({tab:active?active.id.replace('tab-',''):'heute',scrollY:window.scrollY||0});
   }
-  saveData();
+  // Ein Gerät ohne eigenen Datenstand darf beim Verlassen der Seite nicht die Beispieldaten
+  // speichern, solange die Cloud noch nicht geantwortet hat.
+  if(cloudSynced||localRecordFound)saveData();
 }
 window.addEventListener('pagehide',saveBeforePageLeave);
 document.addEventListener('visibilitychange',function(){if(document.hidden)saveBeforePageLeave();});
