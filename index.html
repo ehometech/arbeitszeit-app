@@ -6132,7 +6132,9 @@ function saveBeforePageLeave(){
     var active=document.querySelector('.tab.active');
     saveNavigationState({tab:active?active.id.replace('tab-',''):'heute',scrollY:window.scrollY||0});
   }
-  saveData();
+  // Ein Gerät ohne eigenen Datenstand darf beim Verlassen der Seite nicht die Beispieldaten
+  // speichern, solange die Cloud noch nicht geantwortet hat.
+  if(cloudSynced||localRecordFound)saveData();
 }
 window.addEventListener('pagehide',saveBeforePageLeave);
 document.addEventListener('visibilitychange',function(){if(document.hidden)saveBeforePageLeave();});

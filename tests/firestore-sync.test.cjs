@@ -80,3 +80,11 @@ test('offline changes never automatically overwrite server',async()=>{
   h.server.entries.push({ma:0,tag:'remote'});h.ctx.isOnline=true;h.emit();
   assert.equal(h.ctx.cloudSynced,false);assert.equal(h.writes,0);
 });
+test('leaving the page on a fresh device before the first snapshot stores nothing',()=>{
+  const h=harness();
+  Object.assign(h.ctx,{document:{getElementById:()=>null,querySelector:()=>null},window:{scrollY:0},saveNavigationState(){}});
+  vm.runInContext(section('function saveBeforePageLeave(){',"window.addEventListener('pagehide'"),h.ctx);
+  h.ctx.employees=[{vn:'Beispiel'}];h.ctx.entries=[];h.ctx.baustellen=[];
+  h.ctx.saveBeforePageLeave();assert.ok(!h.cache.has('data'));
+  h.emit();assert.equal(h.ctx.cloudSynced,true);assert.equal(h.ctx.entries.length,1);assert.equal(h.writes,0);
+});

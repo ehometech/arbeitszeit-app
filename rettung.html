@@ -1,0 +1,39 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="robots" content="noindex">
+<title>Arbeitszeit – Daten retten</title>
+<style>body{font-family:system-ui,sans-serif;max-width:480px;margin:0 auto;padding:16px;line-height:1.4}
+button{display:block;width:100%;padding:14px;margin:6px 0;font-size:15px}div{border:1px solid #ccc;border-radius:8px;padding:12px;margin:12px 0}</style>
+</head>
+<body>
+<h2>Daten auf diesem Gerät sichern</h2>
+<p>Diese Seite liest nur. Sie ändert nichts und verbindet sich nicht mit der Cloud.</p>
+<main id="liste"></main>
+<script>
+(function(){
+  var box=document.getElementById('liste'),found=0;
+  var n=function(x){return Array.isArray(x)?x.length:0;};
+  try{
+    Object.keys(localStorage).filter(function(k){return /^(arbeitszeit_app|az_)/.test(k)&&k!=='az_session';}).forEach(function(k){
+      var raw=localStorage.getItem(k),info=Math.round(raw.length/1024)+' KB';
+      try{var d=JSON.parse(raw);
+        if(d&&d.employees)info='Mitarbeiter: '+n(d.employees)+' · Einträge: '+n(d.entries)+' · Projekte: '+n(d.baustellen)+' · Berichte: '+n(d.arbeitsberichte)+' · Stand: '+(d.savedAt||'unbekannt');
+      }catch(e){}
+      var card=document.createElement('div'),h=document.createElement('b'),p=document.createElement('p'),b=document.createElement('button');
+      h.textContent=k;p.textContent=info;b.textContent='Herunterladen';
+      b.onclick=function(){
+        var a=document.createElement('a');
+        a.href=URL.createObjectURL(new Blob([raw],{type:'application/json'}));
+        a.download='rettung-'+k+'.json';document.body.appendChild(a);a.click();a.remove();
+      };
+      card.appendChild(h);card.appendChild(p);card.appendChild(b);box.appendChild(card);found++;
+    });
+    if(!found)box.textContent='Auf diesem Gerät wurden in diesem Browser keine App-Daten gefunden.';
+  }catch(e){box.textContent='Der Browserspeicher konnte nicht gelesen werden: '+e.message;}
+})();
+</script>
+</body>
+</html>
