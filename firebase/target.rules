@@ -1,0 +1,23 @@
+// Target model: one document per record, Firebase Authentication. Emulator-tested; NOT deployed, app not yet migrated.
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    match /companies/{c} {
+      function member() { return request.auth != null && exists(/databases/$(database)/documents/companies/$(c)/members/$(request.auth.uid)); }
+      function admin() { return member() && get(/databases/$(database)/documents/companies/$(c)/members/$(request.auth.uid)).data.role == 'admin'; }
+      function own(d) { return member() && d.uid == request.auth.uid; }
+
+      match /members/{uid}   { allow read: if admin() || (request.auth != null && request.auth.uid == uid); allow write: if admin(); }
+      match /employees/{id}  { allow read: if admin() || own(resource.data); allow create, update: if admin(); allow delete: if false; }
+      match /projects/{id}   { allow read: if member(); allow create, update: if admin(); allow delete: if false; }
+      match /entries/{id} {
+        allow read: if admin() || own(resource.data);
+        allow create: if (admin() || own(request.resource.data)) && request.resource.data.version == 1;
+        // Conflict detection: every change increments version by exactly 1.
+        allow update: if (admin() || (own(resource.data) && own(request.resource.data))) && request.resource.data.version == resource.data.version + 1;
+        allow delete: if false; // soft delete only (deletedAt)
+      }
+      match /auditLog/{id}   { allow read: if admin(); allow create: if member() && request.resource.data.uid == request.auth.uid; allow update, delete: if false; }
+    }
+  }
+}

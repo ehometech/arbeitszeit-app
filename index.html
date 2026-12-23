@@ -2536,6 +2536,7 @@ function deleteUploadedFoto(publicId){
   msg+='.';
   if(!confirm(msg))return;
 
+  toTrash({fotos:[fotos[idx]]},'Foto '+(fotos[idx].baustelle||''));
   fotos.splice(idx,1);
   arbeitsberichte.forEach(function(p){
     if(!Array.isArray(p.fotoIds)||p.fotoIds.indexOf(publicId)<0)return;
@@ -2793,6 +2794,7 @@ function exportBackup(){
     komponentenDB:komponentenDB,
     arbeitsberichte:arbeitsberichte,
     dokumente:dokumente,
+    entwuerfe:{protDraft:cloudProtDraft,berichtDraft:cloudBerichtDraft},
     exportedAt:new Date().toISOString(),
     version:15
   };
@@ -2906,11 +2908,17 @@ function impFindEmp(list,src){
   return -1;
 }
 function impEntryKey(maName,e){return [maName,e.dat||'',e.typ||'',e.start||'',e.end||''].map(impNorm).join('|');}
+function impRecordKey(emps,x){
+  if(x.id)return 'id:'+x.id;
+  if(x.url)return 'url:'+x.url;
+  var c=Object.assign({},x);if(c.ma!==undefined)c.ma=emps[c.ma]?impName(emps[c.ma]):'?';
+  return JSON.stringify(Object.keys(c).sort().map(function(k){return [k,c[k]];}));
+}
 // Liefert Kandidaten aus der Datei; verändert nichts.
 function buildImportPlan(current,data){
   data=data||{};
   var src=Array.isArray(data.sourceEmployees)?data.sourceEmployees:(Array.isArray(data.employees)?data.employees:[]);
-  var plan={source:src,employees:[],projects:[],entries:[],reports:[]};
+  var plan={source:src,employees:[],projects:[],entries:[],reports:[],fotos:[],protokolle:[],dokumente:[]};
   src.forEach(function(e,i){
     if(!e||!impName(e))return;
     plan.employees.push({id:'ma'+i,idx:i,src:e,exists:impFindEmp(current.employees,e)>=0,label:(e.vn||'')+' '+(e.nl||'')});
@@ -2930,11 +2938,18 @@ function buildImportPlan(current,data){
     if(!r)return;
     plan.reports.push({id:'be'+i,src:r,exists:!!ids[String(r.id)],label:(r.datum||'?')+' · '+(r.baustelle||'')});ids[String(r.id)]=true;
   });
+  ['fotos','protokolle','dokumente'].forEach(function(g){
+    var seen={};(current[g]||[]).forEach(function(x){seen[impRecordKey(current.employees,x)]=true;});
+    (data[g]||[]).forEach(function(x,i){
+      if(!x)return;var k=impRecordKey(src,x);
+      plan[g].push({id:g+i,src:x,exists:!!seen[k],label:[x.datum||x.dat,x.baustelle,x.nr||x.name||x.notiz].filter(Boolean).join(' · ')||g});seen[k]=true;
+    });
+  });
   return plan;
 }
 // Ergänzt ausschließlich ausgewählte, noch nicht vorhandene Datensätze.
 function applyImportPlan(current,plan,selected){
-  var out={employees:current.employees.slice(),baustellen:current.baustellen.slice(),entries:current.entries.slice(),arbeitsberichte:current.arbeitsberichte.slice(),added:{employees:0,projects:0,entries:0,reports:0}};
+  var out={employees:current.employees.slice(),baustellen:current.baustellen.slice(),entries:current.entries.slice(),arbeitsberichte:current.arbeitsberichte.slice(),added:{employees:0,projects:0,entries:0,reports:0,fotos:0,protokolle:0,dokumente:0}};
   var map={};
   function mapEmp(old){
     old=Number(old);if(map.hasOwnProperty(old))return map[old];
@@ -2953,6 +2968,14 @@ function applyImportPlan(current,plan,selected){
     (c.zeiten||[]).forEach(function(z){z.ma=mapEmp(z.ma);});
     out.arbeitsberichte.unshift(c);out.added.reports++;
   });
+  ['fotos','protokolle','dokumente'].forEach(function(g){
+    out[g]=(current[g]||[]).slice();
+    chosen(plan[g]||[]).forEach(function(x){
+      var c=JSON.parse(JSON.stringify(x.src));
+      if(typeof c.ma==='number'){var m=mapEmp(c.ma);if(m>=0)c.ma=m;}
+      out[g].push(c);out.added[g]++;
+    });
+  });
   return out;
 }
 function impEl(tag,text,css){var el=document.createElement(tag);if(text!=null)el.textContent=text;if(css)el.style.cssText=css;return el;}
@@ -2963,7 +2986,7 @@ function showImportPreview(data,onReplace){
   var card=impEl('div',null,'background:#fff;color:#111;border-radius:12px;padding:16px;max-width:420px;margin:0 auto;font-size:13px');
   card.appendChild(impEl('h3','Import-Vorschau','margin-bottom:4px'));
   card.appendChild(impEl('p','Noch wurde nichts geändert. Vorhandene Datensätze werden übersprungen, nichts wird überschrieben.','color:#666;margin-bottom:8px'));
-  [['employees','Mitarbeiter'],['projects','Projekte'],['entries','Arbeitszeiten'],['reports','Arbeitsberichte']].forEach(function(g){
+  [['employees','Mitarbeiter'],['projects','Projekte'],['entries','Arbeitszeiten'],['reports','Arbeitsberichte'],['fotos','Fotos'],['protokolle','Prüfprotokolle'],['dokumente','Dokumente']].forEach(function(g){
     var list=plan[g[0]];if(!list.length)return;
     card.appendChild(impEl('div',g[1]+' ('+list.filter(function(x){return !x.exists;}).length+' neu von '+list.length+')','font-weight:600;margin:10px 0 4px'));
     list.forEach(function(x){
@@ -2986,9 +3009,9 @@ function showImportPreview(data,onReplace){
 function commitImport(plan,selected){
   if(!retainRecoveryCopy()){alert('Vorheriger Stand konnte nicht gesichert werden. Import abgebrochen.');return;}
   var out=applyImportPlan(currentSyncPayload(),plan,selected),a=out.added;
-  employees=out.employees;baustellen=out.baustellen;entries=out.entries;arbeitsberichte=out.arbeitsberichte;
+  employees=out.employees;baustellen=out.baustellen;entries=out.entries;arbeitsberichte=out.arbeitsberichte;fotos=out.fotos;protokolle=out.protokolle;dokumente=out.dokumente;
   if(!saveLocal()){alert('Import konnte nicht lokal gespeichert werden.');return;}
-  var text='Ergänzt: '+a.employees+' Mitarbeiter, '+a.projects+' Projekte, '+a.entries+' Arbeitszeiten, '+a.reports+' Berichte.';
+  var text='Ergänzt: '+a.employees+' Mitarbeiter, '+a.projects+' Projekte, '+a.entries+' Arbeitszeiten, '+a.reports+' Berichte, '+a.fotos+' Fotos, '+a.protokolle+' Protokolle, '+a.dokumente+' Dokumente.';
   Promise.resolve(pushToCloud()).then(function(ok){alert(text+(ok?' Cloud bestätigt.':' Nur lokal, Cloud NICHT bestätigt. Bitte Backup exportieren.'));refreshAll();});
 }
 
@@ -3338,7 +3361,7 @@ function pushToCloud(){
         throw new Error('SYNC_CONFLICT');
       }
       // update replaces top-level business fields while preserving unrelated draft fields.
-      tx.update(docRef,Object.assign({},candidate,{savedAt:new Date().toISOString(),schemaVersion:2}));
+      tx.update(docRef,Object.assign({},candidate,{savedAt:new Date().toISOString(),schemaVersion:2,rev:(Number(snap.data().rev)||0)+1}));
     });
   }).then(function(){
     cloudBaseline=candidate;
@@ -3673,7 +3696,7 @@ function protFotoOnChange(){protFotoCount();}
 function removeProtFoto(url){
   if(!confirm('Dieses Foto aus der Baudokumentation entfernen?\n(Wird auch aus der Galerie entfernt)'))return;
   var i=fotos.findIndex(function(f){return f.url===url;});
-  if(i>=0){fotos.splice(i,1);saveData();}
+  if(i>=0){toTrash({fotos:[fotos[i]]},'Foto '+(fotos[i].baustelle||''));fotos.splice(i,1);saveData();}
   protFotoCount();
   renderProtFotoThumbs();
 }
@@ -4099,6 +4122,7 @@ function editProtokoll(i){
 }
 function deleteProtokoll(i){
   if(!confirm('Protokoll „'+(protokolle[i].nr||protokolle[i].baustelle||'')+'" löschen?'))return;
+  toTrash({protokolle:[protokolle[i]]},'Prüfprotokoll '+(protokolle[i].nr||protokolle[i].baustelle||''));
   protokolle.splice(i,1);saveData();renderProtokollListe();
 }
 function openProtokollForm(p){

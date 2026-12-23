@@ -1,0 +1,23 @@
+// Write guard for the single-document data model. Emulator-tested; NOT deployed.
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    match /arbeitszeit/firma1 {
+      function onlyDrafts() {
+        return request.resource.data.diff(resource.data).affectedKeys()
+          .hasOnly(['protDraft','protDraftSavedAt','berichtDraft','berichtDraftSavedAt']);
+      }
+      function versioned() {
+        return request.resource.data.schemaVersion >= 2 && request.resource.data.rev == resource.data.get('rev', 0) + 1;
+      }
+      function kept(f) { return resource.data.get(f, []).size() == 0 || request.resource.data.get(f, []).size() > 0; }
+      function nothingEmptied() {
+        return kept('employees') && kept('entries') && kept('baustellen') && kept('arbeitsberichte')
+          && kept('fotos') && kept('protokolle') && kept('dokumente');
+      }
+      allow read: if true;
+      allow create, delete: if false;
+      allow update: if onlyDrafts() || (versioned() && nothingEmptied());
+    }
+  }
+}
