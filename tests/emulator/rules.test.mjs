@@ -17,6 +17,7 @@ await step('guard: first versioned write is accepted', () => assertSucceeds(upda
 await step('guard: second device with the same stale version is rejected', () => assertFails(updateDoc(ref, next(1, { entries: [{ ma: 1 }] }))));
 await step('guard: emptying a filled list is rejected', () => assertFails(updateDoc(ref, next(2, { entries: [] }))));
 await step('guard: draft-only update is accepted', () => assertSucceeds(updateDoc(ref, { berichtDraft: { a: 1 } })));
+await step('guard: removing the single last record into the trash is accepted', () => assertSucceeds(updateDoc(ref, next(2, { baustellen: [], firma: { papierkorb: [{ id: 'x' }] } }))));
 await step('guard: delete is rejected', () => assertFails(deleteDoc(ref)));
 
 const t = await env('firebase/target.rules', 'demo-target');

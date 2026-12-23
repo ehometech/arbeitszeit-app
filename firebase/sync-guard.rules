@@ -10,7 +10,14 @@ service cloud.firestore {
       function versioned() {
         return request.resource.data.schemaVersion >= 2 && request.resource.data.rev == resource.data.get('rev', 0) + 1;
       }
-      function kept(f) { return resource.data.get(f, []).size() == 0 || request.resource.data.get(f, []).size() > 0; }
+      function trashed() {
+        return request.resource.data.get('firma', {}).get('papierkorb', []).size() > resource.data.get('firma', {}).get('papierkorb', []).size();
+      }
+      // A list may only become empty if its single last record moved to the trash bin.
+      function kept(f) {
+        return resource.data.get(f, []).size() == 0 || request.resource.data.get(f, []).size() > 0
+          || (resource.data.get(f, []).size() == 1 && trashed());
+      }
       function nothingEmptied() {
         return kept('employees') && kept('entries') && kept('baustellen') && kept('arbeitsberichte')
           && kept('fotos') && kept('protokolle') && kept('dokumente');

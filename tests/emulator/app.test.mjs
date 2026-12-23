@@ -94,6 +94,12 @@ await step('fresh session: delete goes to trash and can be restored', async () =
   assert.equal((await cloud()).entries.length, before);
   pc = d;
 });
+await step('deleting the only photo still syncs', async () => {
+  await pc.page.evaluate(async () => { fotos.push({ url: 'https://example.invalid/t.jpg' }); await saveData(); }); await pc.page.waitForTimeout(2500);
+  assert.equal((await cloud()).fotos.length, 1);
+  await pc.page.evaluate(async () => { toTrash({ fotos: [fotos[0]] }, 'Testfoto'); fotos.splice(0, 1); await saveData(); }); await pc.page.waitForTimeout(2500);
+  assert.equal((await cloud()).fotos.length, 0); assert.equal(await pc.page.evaluate(() => cloudConflict), '');
+});
 await step('full JSON export', async () => {
   const f = await download(pc.page, () => exportBackup()); backup = JSON.parse(f.data);
   const d = await cloud();

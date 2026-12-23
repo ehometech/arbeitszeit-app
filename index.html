@@ -3272,7 +3272,10 @@ function completeSyncPayload(data){
     typeof data.APP_PIN==='string';
 }
 function suspiciousClear(before,after){
-  return SYNC_ARRAYS.some(function(k){return Array.isArray(before[k])&&before[k].length>0&&Array.isArray(after[k])&&after[k].length===0;});
+  // Deleting the last record of a list is fine when it moved to the trash bin.
+  var bin=function(s){return ((s&&s.firma&&s.firma.papierkorb)||[]).length;};
+  var trashed=bin(after)>bin(before);
+  return SYNC_ARRAYS.some(function(k){return Array.isArray(before[k])&&before[k].length>0&&Array.isArray(after[k])&&after[k].length===0&&!(trashed&&before[k].length===1);});
 }
 function blockCloudSync(reason){
   cloudConflict=reason;
