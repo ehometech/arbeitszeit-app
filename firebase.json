@@ -1,1 +1,1 @@
-{"firestore":{"rules":"tests/emulator/closed.rules"},"emulators":{"firestore":{"port":8080}}}
+{"firestore":{"rules":"tests/emulator/closed.rules"},"emulators":{"firestore":{"port":8080},"auth":{"port":9099}}}

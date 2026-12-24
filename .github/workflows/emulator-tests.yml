@@ -22,4 +22,4 @@ jobs:
       - run: node --test tests/*.test.cjs
       - run: npm install --no-save firebase-tools@15 firebase@12 @firebase/rules-unit-testing@5 playwright@1
       - run: npx playwright install --with-deps chromium webkit
-      - run: npx firebase emulators:exec --only firestore --project demo-az "node tests/emulator/rules.test.mjs; a=\$?; node tests/emulator/app.test.mjs; b=\$?; exit \$((a+b))"
+      - run: npx firebase emulators:exec --only firestore,auth --project demo-az "node tests/emulator/rules.test.mjs; a=\$?; node tests/emulator/app.test.mjs; b=\$?; exit \$((a+b))"

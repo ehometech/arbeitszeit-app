@@ -175,6 +175,7 @@ input:focus,select:focus,textarea:focus{border-color:#2563eb;box-shadow:0 0 0 3p
 </style>
 <script src="https://www.gstatic.com/firebasejs/10.12.0/firebase-app-compat.js"></script>
 <script src="https://www.gstatic.com/firebasejs/10.12.0/firebase-firestore-compat.js"></script>
+<script src="https://www.gstatic.com/firebasejs/10.12.0/firebase-auth-compat.js"></script>
 <script src="https://www.gstatic.com/firebasejs/10.12.0/firebase-storage-compat.js"></script>
 <script src="https://maps.googleapis.com/maps/api/js?key=AIzaSyAzQiFuH3yAd5jpD8xVegSs2UwT6pLTHEE&libraries=places"></script>
 </head>
@@ -3467,7 +3468,47 @@ function initFirebase(){
     docRef=db.collection('arbeitszeit').doc(COMPANY_ID);
     firebaseReady=true;
     updateCloudBadge();
-    docRef.onSnapshot({includeMetadataChanges:true},function(snap){
+    if(AUTH_REQUIRED)startAuthGate();else startSync();
+  }catch(e){
+    console.warn('Firebase-Init fehlgeschlagen:',e);
+    firebaseReady=false;
+    updateCloudBadge();
+  }
+}
+// Google sign-in in front of cloud access. Switch on only together with firebase/auth-gate.rules.
+var AUTH_REQUIRED=false;
+var stopSync=null;
+function authGate(message,signedIn){
+  var g=document.getElementById('authGate');
+  if(message===null){if(g)g.style.display='none';return;}
+  if(!g){
+    g=document.createElement('div');g.id='authGate';
+    g.style.cssText='position:fixed;inset:0;z-index:100000;background:#f5f5f3;display:flex;align-items:center;justify-content:center;padding:20px';
+    g.innerHTML='<div class="login-card"><div style="font-size:40px;margin-bottom:12px">🔒</div><div style="font-size:18px;font-weight:700;margin-bottom:8px">Anmeldung erforderlich</div><div id="authMsg" style="font-size:13px;color:#888;margin-bottom:16px"></div><button class="btn" id="authBtn" type="button"></button></div>';
+    document.body.appendChild(g);
+  }
+  g.style.display='flex';
+  document.getElementById('authMsg').textContent=message;
+  var b=document.getElementById('authBtn');
+  b.textContent=signedIn?'Abmelden':'Mit Google anmelden';
+  b.onclick=function(){
+    if(signedIn){firebase.auth().signOut();return;}
+    firebase.auth().signInWithPopup(new firebase.auth.GoogleAuthProvider()).catch(function(err){authGate('Anmeldung fehlgeschlagen: '+(err.code||err.message),false);});
+  };
+}
+function startAuthGate(){
+  authGate('Bitte melde dich mit deinem freigeschalteten Google-Konto an.',false);
+  firebase.auth().onAuthStateChanged(function(user){
+    if(stopSync){stopSync();stopSync=null;}
+    cloudSynced=false;
+    if(!user){authGate('Bitte melde dich mit deinem freigeschalteten Google-Konto an.',false);return;}
+    authGate('Prüfe Freigabe für '+user.email+' …',true);
+    startSync();
+  });
+}
+function startSync(){
+    stopSync=docRef.onSnapshot({includeMetadataChanges:true},function(snap){
+      if(AUTH_REQUIRED&&!snap.metadata.fromCache)authGate(null);
       if(snap.metadata.fromCache||snap.metadata.hasPendingWrites||cloudConflict||cloudWriteInFlight)return;
       if(!snap.exists||!completeSyncPayload(snap.data())){
         blockCloudSync('Cloud-Dokument fehlt oder ist unvollständig. Keine automatische Initialisierung.');
@@ -3503,14 +3544,10 @@ function initFirebase(){
       refreshAll();
     }, function(err){
       console.warn('Firestore-Verbindung:',err);
-      firebaseReady=false;
+      if(AUTH_REQUIRED&&err.code==='permission-denied')authGate('Dieses Konto ist nicht freigeschaltet.',true);
+      else firebaseReady=false;
       updateCloudBadge();
     });
-  }catch(e){
-    console.warn('Firebase-Init fehlgeschlagen:',e);
-    firebaseReady=false;
-    updateCloudBadge();
-  }
 }
 
 // ============ START ============

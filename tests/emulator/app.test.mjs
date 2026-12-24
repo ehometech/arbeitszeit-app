@@ -117,6 +117,28 @@ await step('device that never saw the data cannot empty the cloud', async () => 
   await pc.page.evaluate(async () => { entries = []; employees = []; await saveData(); }); await pc.page.waitForTimeout(1500);
   assert.equal((await cloud()).entries.length, before);
 });
+await step('with login switched on: gate, unknown account blocked, member sees data', async () => {
+  await env.cleanup();
+  const gate = await initializeTestEnvironment({ projectId: 'demo-az', firestore: { host: '127.0.0.1', port: 8080, rules: fs.readFileSync('firebase/auth-gate.rules', 'utf8') } });
+  await gate.withSecurityRulesDisabled(c => setDoc(doc(c.firestore(), 'az_members/chef@test.de'), {}));
+  html = html.replace('var AUTH_REQUIRED=false;', 'var AUTH_REQUIRED=true;').replace("db.useEmulator('127.0.0.1',8080);", "db.useEmulator('127.0.0.1',8080);firebase.auth().useEmulator('http://127.0.0.1:9099');");
+  const context = await browsers.chromium.newContext({ serviceWorkers: 'block' });
+  await context.route(u => u.hostname !== '127.0.0.1' && u.hostname !== 'localhost', r => {
+    const u = new URL(r.request().url());
+    return u.hostname === 'cdnjs.cloudflare.com' || (u.hostname === 'www.gstatic.com' && u.pathname.startsWith('/firebasejs/')) ? r.continue() : r.abort();
+  });
+  const page = await context.newPage(); page.on('pageerror', err => pageErrors.push(err.message));
+  await page.goto(APP);
+  await page.waitForSelector('#authGate', { state: 'visible', timeout: 30000 });
+  const login = email => page.evaluate(e => firebase.auth().signInWithCredential(firebase.auth.GoogleAuthProvider.credential(JSON.stringify({ sub: e, email: e, email_verified: true }))).then(() => true), email);
+  await login('x@test.de');
+  await page.waitForSelector('text=nicht freigeschaltet', { timeout: 30000 });
+  assert.equal(await page.evaluate(() => window.cloudSynced), false);
+  await page.evaluate(() => firebase.auth().signOut());
+  await login('chef@test.de');
+  await page.waitForFunction(() => window.cloudSynced === true, null, { timeout: 30000 });
+  await page.waitForSelector('#authGate', { state: 'hidden' });
+});
 await step('no script errors', async () => assert.deepEqual(pageErrors, []));
 await Promise.all(Object.values(browsers).map(b => b.close()));
 server.close();

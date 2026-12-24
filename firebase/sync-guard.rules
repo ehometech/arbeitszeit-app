@@ -1,6 +1,8 @@
 // Write guard for the single-document data model. Emulator-tested; NOT deployed.
 // Publish only AFTER the app version that sends schemaVersion/rev is live, otherwise all writes are rejected.
 // Read access is closed here; decide it at deployment time together with authentication.
+// DO NOT replace the existing ruleset with this file. This Firebase project also holds data of other
+// tools (collection grundriss_projekte). Keep their blocks and only replace the arbeitszeit rules.
 rules_version = '2';
 service cloud.firestore {
   match /databases/{database}/documents {

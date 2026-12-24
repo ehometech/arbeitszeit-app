@@ -44,4 +44,16 @@ await step('auth: audit log cannot be changed', async () => {
   await assertSucceeds(setDoc(doc(as('u1'), 'companies/a/auditLog/1'), { uid: 'u1' }));
   await assertFails(updateDoc(doc(as('admin'), 'companies/a/auditLog/1'), { uid: 'z' }));
 });
+const a = await env('firebase/auth-gate.rules', 'demo-gate');
+await a.withSecurityRulesDisabled(async c => {
+  await setDoc(doc(c.firestore(), 'arbeitszeit/firma1'), base);
+  await setDoc(doc(c.firestore(), 'az_members/chef@test.de'), {});
+});
+const who = (email, verified = true) => doc(a.authenticatedContext('u-' + email, { email, email_verified: verified }).firestore(), 'arbeitszeit/firma1');
+await step('login: signed out cannot read', () => assertFails(getDoc(doc(a.unauthenticatedContext().firestore(), 'arbeitszeit/firma1'))));
+await step('login: unknown Google account cannot read or write', async () => { await assertFails(getDoc(who('x@test.de'))); await assertFails(updateDoc(who('x@test.de'), next(1))); });
+await step('login: unverified address is rejected', () => assertFails(getDoc(who('chef@test.de', false))));
+await step('login: member reads and writes a versioned change', async () => { await assertSucceeds(getDoc(who('chef@test.de'))); await assertSucceeds(updateDoc(who('chef@test.de'), next(1))); });
+await step('login: write guard also binds members', () => assertFails(updateDoc(who('chef@test.de'), next(2, { entries: [] }))));
+await step('login: nobody can add members from the app', () => assertFails(setDoc(doc(a.authenticatedContext('e', { email: 'x@test.de', email_verified: true }).firestore(), 'az_members/x@test.de'), {})));
 finish('Security rules');
