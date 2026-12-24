@@ -1,4 +1,6 @@
 // Write guard for the single-document data model. Emulator-tested; NOT deployed.
+// Publish only AFTER the app version that sends schemaVersion/rev is live, otherwise all writes are rejected.
+// Read access is closed here; decide it at deployment time together with authentication.
 rules_version = '2';
 service cloud.firestore {
   match /databases/{database}/documents {
@@ -22,7 +24,7 @@ service cloud.firestore {
         return kept('employees') && kept('entries') && kept('baustellen') && kept('arbeitsberichte')
           && kept('fotos') && kept('protokolle') && kept('dokumente');
       }
-      allow read: if true;
+      allow read: if false;
       allow create, delete: if false;
       allow update: if onlyDrafts() || (versioned() && nothingEmptied());
     }

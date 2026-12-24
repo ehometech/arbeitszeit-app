@@ -12,7 +12,7 @@ let html = fs.readFileSync('index.html', 'utf8')
   .replace('var db=firebase.firestore();', "var db=firebase.firestore();db.useEmulator('127.0.0.1',8080);");
 assert.ok(html.includes('useEmulator') && !html.includes('arbeitszeit-app-101d8'));
 
-const env = await initializeTestEnvironment({ projectId: 'demo-az', firestore: { host: '127.0.0.1', port: 8080, rules: fs.readFileSync('firebase/sync-guard.rules', 'utf8') } });
+const env = await initializeTestEnvironment({ projectId: 'demo-az', firestore: { host: '127.0.0.1', port: 8080, rules: fs.readFileSync('firebase/sync-guard.rules', 'utf8').replace('allow read: if false;', 'allow read: if true;') } });
 const cloud = () => { let d; return env.withSecurityRulesDisabled(async c => { d = (await getDoc(doc(c.firestore(), 'arbeitszeit/firma1'))).data(); }).then(() => d); };
 const seedState = { APP_PIN: '9876', employees: [{ vn: 'Test', nl: 'Chef', rolle: 'Test', woche: 40, urlaub: 24, soll: 8, pin: '5555' }], entries: [], fotos: [],
   firma: { name: 'Testfirma' }, baustellen: [{ name: 'Testprojekt' }], timers: {}, protokolle: [],
