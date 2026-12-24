@@ -175,6 +175,7 @@ input:focus,select:focus,textarea:focus{border-color:#2563eb;box-shadow:0 0 0 3p
 </style>
 <script src="https://www.gstatic.com/firebasejs/10.12.0/firebase-app-compat.js"></script>
 <script src="https://www.gstatic.com/firebasejs/10.12.0/firebase-firestore-compat.js"></script>
+<script src="https://www.gstatic.com/firebasejs/10.12.0/firebase-auth-compat.js"></script>
 <script src="https://www.gstatic.com/firebasejs/10.12.0/firebase-storage-compat.js"></script>
 <script src="https://maps.googleapis.com/maps/api/js?key=AIzaSyAzQiFuH3yAd5jpD8xVegSs2UwT6pLTHEE&libraries=places"></script>
 </head>
@@ -1296,6 +1297,7 @@ input:focus,select:focus,textarea:focus{border-color:#2563eb;box-shadow:0 0 0 3p
       <div class="brow">
         <button class="btn" onclick="exportBackup()">⬇ Backup</button>
         <button class="btn" onclick="exportRecoveryCopy()">⬇ Vorherigen Stand retten</button>
+        <button class="btn" onclick="showTrash()">🗑 Papierkorb</button>
         <label for="importFile" class="btn" style="cursor:pointer">⬆ Import</label>
         <input type="file" id="importFile" accept="application/json,.json" style="position:absolute;width:1px;height:1px;opacity:0;overflow:hidden;clip:rect(0,0,0,0);white-space:nowrap" onchange="importBackup(event)">
       </div>
@@ -1492,6 +1494,7 @@ function syncOfflineQueue(){
 function buildUserList(){
   var ul=document.getElementById('userList');
   ul.innerHTML=employees.map(function(ma,i){
+    if(ma.geloeschtAm)return '';
     var ci=i%6;
     return '<div class="user-item" onclick="selectUser('+i+')">'
       +'<div class="avt" style="background:'+avatarBg[ci]+';color:'+avatarFg[ci]+'">'+getInitials(ma.vn,ma.nl)+'</div>'
@@ -1510,7 +1513,7 @@ function updatePinDots(){for(var i=0;i<4;i++){document.getElementById('d'+i).cla
 function checkLogin(){
   var ok=false;
   if(loginTarget.type==='ag'&&pinBuffer===APP_PIN)ok=true;
-  if(loginTarget.type==='ma'){var ma=employees[loginTarget.idx];if(ma&&pinBuffer===String(ma.pin))ok=true;}
+  if(loginTarget.type==='ma'){var ma=employees[loginTarget.idx];if(ma&&!ma.geloeschtAm&&pinBuffer===String(ma.pin))ok=true;}
   if(ok){currentUser=loginTarget;try{sessionStorage.setItem('az_session',JSON.stringify(loginTarget));}catch(e2){}document.getElementById('loginScreen').style.display='none';document.getElementById('mainApp').style.display='block';initApp();}
   else{document.getElementById('pinError').textContent='Falscher PIN.';document.getElementById('pinDots').classList.add('shake');setTimeout(function(){document.getElementById('pinDots').classList.remove('shake');},400);pinBuffer='';updatePinDots();}
 }
@@ -1712,10 +1715,12 @@ function deleteBaustelle(name){
     +'• '+counts.berichte+' Arbeitsberichte\n'
     +'• '+counts.fotos+' Fotos\n'
     +'• '+counts.protokolle+' Prüfprotokolle\n'
-    +'• '+counts.dokumente+' Dokumente\n\nDiese Aktion kann nicht rückgängig gemacht werden.';
+    +'• '+counts.dokumente+' Dokumente\n\nWiederherstellbar über den Papierkorb.';
   if(!confirm(warn))return;
   var check=prompt('Zur Sicherheit bitte LÖSCHEN eingeben:');
   if(check!=='LÖSCHEN'){if(check!==null)alert('Nicht gelöscht: Bestätigung war nicht korrekt.');return;}
+  function hit(field){return function(x){return projectKey(x&&x[field])===k;};}
+  toTrash({baustellen:baustellen.filter(hit('name')),entries:entries.filter(hit('ort')),arbeitsberichte:arbeitsberichte.filter(hit('baustelle')),fotos:fotos.filter(hit('baustelle')),protokolle:protokolle.filter(hit('baustelle')),dokumente:dokumente.filter(hit('baustelle'))},'Baustelle '+name);
   baustellen=baustellen.filter(function(b){return projectKey(b&&b.name)!==k;});
   entries=entries.filter(function(e){return projectKey(e&&e.ort)!==k;});
   arbeitsberichte=arbeitsberichte.filter(function(a){return projectKey(a&&a.baustelle)!==k;});
@@ -1948,7 +1953,7 @@ function renderRecent(){
 // ============ EINTRAG ============
 function calcNetto(){var s=document.getElementById('eingStart').value;var e=document.getElementById('eingEnd').value;var p=parseInt(document.getElementById('eingPause').value)||0;if(!s||!e){document.getElementById('nettoCalc').textContent='—';return;}var sm=parseInt(s.split(':')[0])*60+parseInt(s.split(':')[1]);var em=parseInt(e.split(':')[0])*60+parseInt(e.split(':')[1]);document.getElementById('nettoCalc').textContent=Math.max(0,(em-sm-p)/60).toFixed(2).replace('.',',')+' h';}
 function toggleTyp(){document.getElementById('zeitBlock').style.display=(document.getElementById('eingTyp').value==='arbeit'||document.getElementById('eingTyp').value==='schule')?'block':'none';}
-function renderMASelect(){var el=document.getElementById('eingMA');if(!el)return;el.innerHTML=employees.map(function(ma,i){return '<option value="'+i+'">'+ma.vn+' '+ma.nl+'</option>';}).join('');}
+function renderMASelect(){var el=document.getElementById('eingMA');if(!el)return;el.innerHTML=employees.map(function(ma,i){return ma.geloeschtAm?'':'<option value="'+i+'">'+ma.vn+' '+ma.nl+'</option>';}).join('');}
 function saveEntry(){var typ=document.getElementById('eingTyp').value;var s=document.getElementById('eingStart').value;var e=document.getElementById('eingEnd').value;var p=parseInt(document.getElementById('eingPause').value)||0;var net=0;if(typ==='arbeit'||typ==='schule'){if(!s||!e){alert('Bitte Start und Ende eingeben.');return;}var sm=parseInt(s.split(':')[0])*60+parseInt(s.split(':')[1]);var em=parseInt(e.split(':')[0])*60+parseInt(e.split(':')[1]);net=Math.max(0,(em-sm-p)/60);}var maIdx=isAG()?parseInt(document.getElementById('eingMA').value)||0:activeMaIdx();rememberProject(document.getElementById('eingOrt').value);var obj={ma:maIdx,dat:document.getElementById('eingDat').value,typ:typ,start:s,end:e,pause:p,ort:document.getElementById('eingOrt').value,notiz:document.getElementById('eingNotiz').value,h:parseFloat(net.toFixed(2))};
 if(editingEntryIdx>=0&&entries[editingEntryIdx]){entries[editingEntryIdx]=obj;editingEntryIdx=-1;var eb=document.getElementById('entryEditBanner');if(eb)eb.style.display='none';renderRecent();renderMonth();var cs=saveData();cs.then(function(ok){alert(ok?'Eintrag aktualisiert und mit Cloud synchronisiert!':'Eintrag lokal aktualisiert. Cloud-Sync folgt automatisch.');}).catch(function(){alert('Eintrag lokal aktualisiert. Cloud-Synchronisierung ist gerade fehlgeschlagen (wird automatisch nachgeholt).');});clearEntry();return;}
 else{entries.unshift(obj);}
@@ -1974,6 +1979,7 @@ function editEntry(i){
 function deleteEntry(i){
   var e=entries[i];if(!e)return;
   if(!confirm('Eintrag vom '+e.dat+' löschen?'))return;
+  toTrash({entries:[e]},'Arbeitszeit '+e.dat+' '+(employees[e.ma]?employees[e.ma].vn+' '+employees[e.ma].nl:''));
   entries.splice(i,1);
   if(editingEntryIdx===i)editingEntryIdx=-1;
   saveData();renderRecent();renderMonth();
@@ -2531,6 +2537,7 @@ function deleteUploadedFoto(publicId){
   msg+='.';
   if(!confirm(msg))return;
 
+  toTrash({fotos:[fotos[idx]]},'Foto '+(fotos[idx].baustelle||''));
   fotos.splice(idx,1);
   arbeitsberichte.forEach(function(p){
     if(!Array.isArray(p.fotoIds)||p.fotoIds.indexOf(publicId)<0)return;
@@ -2597,7 +2604,7 @@ function renderMonth(){
   document.getElementById('mStd').textContent=totalH.toFixed(2).replace('.',',')+' h';
   var uEl=document.getElementById('mUeber');uEl.textContent=(ub>=0?'+':'')+ub.toFixed(2).replace('.',',')+' h';uEl.className='mv '+(ub>=0?'g':'r');
   document.getElementById('mKrank').textContent=krankT;
-  if(!isAG()&&maIdx>=0){var ma=employees[maIdx];var urlGen=entries.filter(function(e){return e.ma===maIdx&&e.typ==='urlaub';}).length;document.getElementById('mUrl').textContent=(ma.urlaub-urlGen)+' / '+ma.urlaub;}
+  if(!isAG()&&maIdx>=0){var ma=employees[maIdx];var urlGen=entries.filter(function(e){return e.ma===maIdx&&e.typ==='urlaub';}).length;document.getElementById('mUrl').textContent=ma.urlaub>0?(ma.urlaub-urlGen)+' / '+ma.urlaub:'–';}
   else document.getElementById('mUrl').textContent='—';
   var mel=document.getElementById('monthEntries');
   var meIdx=entries.map(function(e,i){return {e:e,i:i};}).filter(function(x){return x.e.dat&&x.e.dat.startsWith(prefix)&&(maIdx<0||x.e.ma===maIdx);});
@@ -2633,17 +2640,19 @@ function markPausenVorschlaege(){
   saveData();renderMonth();
 }
 // ============ ARBEITGEBER ============
-function saveFirma(){firma={name:document.getElementById('agFirma').value.trim(),str:document.getElementById('agStr').value.trim(),plz:document.getElementById('agPlz').value.trim()};saveData();}
+function saveFirma(){firma=Object.assign({},firma,{name:document.getElementById('agFirma').value.trim(),str:document.getElementById('agStr').value.trim(),plz:document.getElementById('agPlz').value.trim()});saveData();}
 function renderMAListe(){
-  var el=document.getElementById('maListe');if(!el)return;document.getElementById('maCount').textContent=employees.length;
-  if(!employees.length){el.innerHTML='<div style="color:#888;font-size:13px;padding:16px 0;text-align:center">Noch keine Mitarbeiter angelegt.</div>';return;}
-  el.innerHTML=employees.map(function(ma,i){var ci=i%6;return '<div class="ma-row" style="display:flex;align-items:center;gap:10px;padding:9px 0;border-bottom:1px solid #f0f0f0;cursor:pointer" onclick="editMA('+i+')">'+'<div class="avt" style="background:'+avatarBg[ci]+';color:'+avatarFg[ci]+'">'+getInitials(ma.vn,ma.nl)+'</div>'+'<div class="einfo"><div class="etitle">'+ma.vn+' '+ma.nl+'</div><div class="esub">'+ma.rolle+' · PIN: ****</div>'+(ma.email?'<div class="esub" style="color:#2563eb">'+ma.email+'</div>':'')+'</div>'+'<button class="btn dan" style="flex:0;padding:5px 9px;font-size:12px" onclick="event.stopPropagation();deleteMA('+i+')">🗑</button></div>';}).join('');
+  var el=document.getElementById('maListe');if(!el)return;document.getElementById('maCount').textContent=employees.filter(function(m){return !m.geloeschtAm;}).length;
+  if(!employees.filter(function(m){return !m.geloeschtAm;}).length){el.innerHTML='<div style="color:#888;font-size:13px;padding:16px 0;text-align:center">Noch keine Mitarbeiter angelegt.</div>';return;}
+  el.innerHTML=employees.map(function(ma,i){if(ma.geloeschtAm)return '';var ci=i%6;return '<div class="ma-row" style="display:flex;align-items:center;gap:10px;padding:9px 0;border-bottom:1px solid #f0f0f0;cursor:pointer" onclick="editMA('+i+')">'+'<div class="avt" style="background:'+avatarBg[ci]+';color:'+avatarFg[ci]+'">'+getInitials(ma.vn,ma.nl)+'</div>'+'<div class="einfo"><div class="etitle">'+ma.vn+' '+ma.nl+'</div><div class="esub">'+ma.rolle+' · PIN: ****</div>'+(ma.email?'<div class="esub" style="color:#2563eb">'+ma.email+'</div>':'')+'</div>'+'<button class="btn dan" style="flex:0;padding:5px 9px;font-size:12px" onclick="event.stopPropagation();deleteMA('+i+')">🗑</button></div>';}).join('');
 }
 function openNewMA(){editingMaIdx=-1;document.getElementById('maModalTitle').textContent='Neuer Mitarbeiter';['maVN','maNL','maRolle','maEmail','maTel','maNotiz'].forEach(function(id){document.getElementById(id).value='';});document.getElementById('maWoche').value=35;document.getElementById('maUrlaub').value=24;document.getElementById('maAzubi').checked=false;document.getElementById('maSoll').value=7;document.getElementById('maEintritt').value='';document.getElementById('maPin').value='';document.getElementById('maModalWrap').classList.add('open');}
 function editMA(i){editingMaIdx=i;var ma=employees[i];document.getElementById('maModalTitle').textContent=ma.vn+' '+ma.nl+' bearbeiten';document.getElementById('maVN').value=ma.vn;document.getElementById('maNL').value=ma.nl;document.getElementById('maRolle').value=ma.rolle||'';document.getElementById('maAzubi').checked=isAzubiMA(ma);document.getElementById('maEmail').value=ma.email||'';document.getElementById('maTel').value=ma.tel||'';document.getElementById('maWoche').value=ma.woche;document.getElementById('maUrlaub').value=ma.urlaub;document.getElementById('maSoll').value=ma.soll;document.getElementById('maEintritt').value=ma.eintritt||'';document.getElementById('maNotiz').value=ma.notiz||'';document.getElementById('maPin').value=ma.pin||'';document.getElementById('maModalWrap').classList.add('open');}
 function closeModal(){document.getElementById('maModalWrap').classList.remove('open');editingMaIdx=-1;}
 function saveMA(){var vn=document.getElementById('maVN').value.trim();var nl=document.getElementById('maNL').value.trim();var pin=String(document.getElementById('maPin').value).trim();if(!vn||!nl){alert('Vor- und Nachname sind Pflichtfelder.');return;}if(!pin||pin.length!==4||isNaN(pin)){alert('Bitte gültigen 4-stelligen PIN vergeben!');return;}if(employees.some(function(ma,i){return String(ma.pin)===pin&&i!==editingMaIdx;})){alert('PIN bereits vergeben.');return;}if(pin===APP_PIN){alert('Dieser PIN ist für den Arbeitgeber reserviert.');return;}var ma={vn:vn,nl:nl,rolle:document.getElementById('maRolle').value.trim()||'Mitarbeiter',azubi:document.getElementById('maAzubi').checked,email:document.getElementById('maEmail').value.trim(),tel:document.getElementById('maTel').value.trim(),woche:parseInt(document.getElementById('maWoche').value)||35,urlaub:parseInt(document.getElementById('maUrlaub').value)||24,soll:parseInt(document.getElementById('maSoll').value)||7,eintritt:document.getElementById('maEintritt').value,notiz:document.getElementById('maNotiz').value.trim(),pin:pin};if(editingMaIdx>=0){employees[editingMaIdx]=ma;alert('Mitarbeiter aktualisiert!');}else{employees.push(ma);alert('✅ '+vn+' '+nl+' angelegt!\nLogin-PIN: '+pin);}closeModal();saveData();renderMAListe();renderMASelect();renderAgFilterSelect();renderFotoMASelect();renderGalFilterSelect();buildUserList();}
-function deleteMA(i){if(!confirm('Mitarbeiter "'+employees[i].vn+' '+employees[i].nl+'" löschen?'))return;employees.splice(i,1);entries=entries.filter(function(e){return e.ma!==i;});fotos=fotos.filter(function(f){return f.ma!==i;});saveData();renderMAListe();renderMASelect();renderAgFilterSelect();renderFotoMASelect();renderGalFilterSelect();buildUserList();}
+function rerenderMA(){saveData();renderMAListe();renderMASelect();renderAgFilterSelect();renderFotoMASelect();renderGalFilterSelect();buildUserList();}
+function deleteMA(i){if(!confirm('Mitarbeiter "'+employees[i].vn+' '+employees[i].nl+'" deaktivieren? Arbeitszeiten und Fotos bleiben erhalten.'))return;employees[i].geloeschtAm=new Date().toISOString();employees[i].geloeschtVon=currentUserLabel();rerenderMA();}
+function restoreMA(i){delete employees[i].geloeschtAm;delete employees[i].geloeschtVon;rerenderMA();}
 function saveAgPin(){
   var p1=document.getElementById('newAgPin').value.trim();
   var p2=document.getElementById('newAgPin2').value.trim();
@@ -2662,7 +2671,7 @@ function saveAgPin(){
 function deleteAllEntries(){if(confirm('Alle Einträge löschen?')){entries=[];saveData();renderRecent();renderMonth();alert('Gelöscht.');}}
 
 // ============ PROFIL ============
-function updateUrlaubKonto(){if(isAG())return;var maIdx=activeMaIdx();var ma=employees[maIdx];if(!ma)return;var gen=entries.filter(function(e){return e.ma===maIdx&&e.typ==='urlaub';}).length;var ubr=ma.urlaub-gen;document.getElementById('urlaubGen').textContent=gen;document.getElementById('urlaubUbr').textContent=ubr;document.getElementById('urlaubBar').style.width=Math.min(100,gen/ma.urlaub*100)+'%';document.getElementById('urlaubText').textContent=gen+' von '+ma.urlaub+' Tagen verbraucht';}
+function updateUrlaubKonto(){if(isAG())return;var maIdx=activeMaIdx();var ma=employees[maIdx];if(!ma)return;var gen=entries.filter(function(e){return e.ma===maIdx&&e.typ==='urlaub';}).length;var ubr=ma.urlaub>0?ma.urlaub-gen:'–';document.getElementById('urlaubGen').textContent=gen;document.getElementById('urlaubUbr').textContent=ubr;document.getElementById('urlaubBar').style.width=(ma.urlaub>0?Math.min(100,gen/ma.urlaub*100):0)+'%';document.getElementById('urlaubText').textContent=ma.urlaub>0?gen+' von '+ma.urlaub+' Tagen verbraucht':'Urlaubsanspruch nicht hinterlegt';}
 function changeMaPin(){if(isAG())return;var p1=String(document.getElementById('newMaPin').value).trim();var p2=String(document.getElementById('newMaPin2').value).trim();if(!p1||p1.length!==4||isNaN(p1)){alert('Bitte gültigen 4-stelligen PIN eingeben.');return;}if(p1!==p2){alert('PINs stimmen nicht überein.');return;}if(p1===APP_PIN||employees.some(function(ma,i){return String(ma.pin)===p1&&i!==activeMaIdx();})){alert('Dieser PIN ist bereits vergeben.');return;}employees[activeMaIdx()].pin=p1;saveData();document.getElementById('newMaPin').value='';document.getElementById('newMaPin2').value='';alert('PIN erfolgreich geändert!');}
 
 // ============ GOOGLE CALENDAR (öffentlich, ohne OAuth) ============
@@ -2730,6 +2739,49 @@ function loadCalendarEvents(){
 }
 
 // ============ BACKUP / IMPORT ============
+// ============ PAPIERKORB + LÖSCHPROTOKOLL ============
+var TRASH_LISTS={entries:'Arbeitszeit',arbeitsberichte:'Arbeitsbericht',baustellen:'Baustelle',fotos:'Foto',protokolle:'Prüfprotokoll',dokumente:'Dokument'};
+function toTrash(groups,label){
+  var item={id:String(Date.now())+Math.random().toString(36).slice(2,7),am:new Date().toISOString(),von:currentUserLabel(),label:label,daten:JSON.parse(JSON.stringify(groups))};
+  firma.papierkorb=(firma.papierkorb||[]).concat([item]);
+}
+function restoreTrashData(state,daten){
+  Object.keys(daten).forEach(function(k){
+    if(!TRASH_LISTS[k])return;
+    var have={};state[k].forEach(function(x){have[JSON.stringify(x)]=true;});
+    daten[k].forEach(function(x){if(!have[JSON.stringify(x)])state[k].push(x);});
+  });
+  return state;
+}
+function restoreTrash(id){
+  var item=(firma.papierkorb||[]).filter(function(t){return t.id===id;})[0];if(!item||item.wiederhergestelltAm)return;
+  restoreTrashData({entries:entries,arbeitsberichte:arbeitsberichte,baustellen:baustellen,fotos:fotos,protokolle:protokolle,dokumente:dokumente},item.daten);
+  item.wiederhergestelltAm=new Date().toISOString();item.wiederhergestelltVon=currentUserLabel();
+  saveData();refreshAll();showTrash();
+}
+function showTrash(){
+  var old=document.getElementById('trashView');if(old)old.remove();
+  var wrap=impEl('div',null,'position:fixed;inset:0;background:rgba(0,0,0,.45);z-index:9999;overflow:auto;padding:16px');wrap.id='trashView';
+  var card=impEl('div',null,'background:#fff;color:#111;border-radius:12px;padding:16px;max-width:420px;margin:0 auto;font-size:13px');
+  card.appendChild(impEl('h3','Papierkorb / Löschprotokoll','margin-bottom:8px'));
+  function btn(parent,text,fn){var b=impEl('button',text,'padding:6px 10px;margin-top:4px;border-radius:8px;border:1px solid #ccc;background:#fff;color:#111');b.onclick=fn;parent.appendChild(b);}
+  var rows=0;
+  employees.forEach(function(ma,i){
+    if(!ma.geloeschtAm)return;rows++;
+    var r=impEl('div',ma.vn+' '+ma.nl+' · deaktiviert '+ma.geloeschtAm.slice(0,10)+' ','padding:6px 0;border-bottom:1px solid #eee');
+    btn(r,'Reaktivieren',function(){restoreMA(i);showTrash();});card.appendChild(r);
+  });
+  (firma.papierkorb||[]).slice().reverse().forEach(function(t){
+    rows++;
+    var r=impEl('div',t.label+' · gelöscht '+t.am.slice(0,10)+' von '+t.von+' ','padding:6px 0;border-bottom:1px solid #eee');
+    if(t.wiederhergestelltAm)r.appendChild(impEl('span','(wiederhergestellt)','color:#999'));else btn(r,'Wiederherstellen',function(){restoreTrash(t.id);});
+    card.appendChild(r);
+  });
+  if(!rows)card.appendChild(impEl('p','Leer.','color:#666'));
+  btn(card,'Schließen',function(){wrap.remove();});
+  wrap.appendChild(card);document.body.appendChild(wrap);
+}
+
 function exportBackup(){
   var data={
     APP_PIN:APP_PIN,
@@ -2743,6 +2795,7 @@ function exportBackup(){
     komponentenDB:komponentenDB,
     arbeitsberichte:arbeitsberichte,
     dokumente:dokumente,
+    entwuerfe:{protDraft:cloudProtDraft,berichtDraft:cloudBerichtDraft},
     exportedAt:new Date().toISOString(),
     version:15
   };
@@ -2844,6 +2897,125 @@ function importRecoveryMerge(data,input){
   return true;
 }
 
+// ============ IMPORT MIT VORSCHAU (nur ergänzen) ============
+function impNorm(v){return String(v==null?'':v).trim().toLowerCase().replace(/\s+/g,' ');}
+function impName(e){return impNorm((e&&e.vn||'')+' '+(e&&e.nl||''));}
+function impFindEmp(list,src){
+  var mail=impNorm(src&&src.email),name=impName(src);
+  for(var i=0;i<list.length;i++){
+    if(mail&&impNorm(list[i].email)===mail)return i;
+    if(name&&impName(list[i])===name)return i;
+  }
+  return -1;
+}
+function impEntryKey(maName,e){return [maName,e.dat||'',e.typ||'',e.start||'',e.end||''].map(impNorm).join('|');}
+function impRecordKey(emps,x){
+  if(x.id)return 'id:'+x.id;
+  if(x.url)return 'url:'+x.url;
+  var c=Object.assign({},x);if(c.ma!==undefined)c.ma=emps[c.ma]?impName(emps[c.ma]):'?';
+  return JSON.stringify(Object.keys(c).sort().map(function(k){return [k,c[k]];}));
+}
+// Liefert Kandidaten aus der Datei; verändert nichts.
+function buildImportPlan(current,data){
+  data=data||{};
+  var src=Array.isArray(data.sourceEmployees)?data.sourceEmployees:(Array.isArray(data.employees)?data.employees:[]);
+  var plan={source:src,employees:[],projects:[],entries:[],reports:[],fotos:[],protokolle:[],dokumente:[]};
+  src.forEach(function(e,i){
+    if(!e||!impName(e))return;
+    plan.employees.push({id:'ma'+i,idx:i,src:e,exists:impFindEmp(current.employees,e)>=0,label:(e.vn||'')+' '+(e.nl||'')});
+  });
+  var known={};current.baustellen.forEach(function(b){known[impNorm(b&&b.name)]=true;});
+  (data.baustellen||[]).forEach(function(b,i){
+    if(!b||!b.name)return;var k=impNorm(b.name);
+    plan.projects.push({id:'pr'+i,src:b,exists:!!known[k],label:b.name});known[k]=true;
+  });
+  var have={};current.entries.forEach(function(e){var m=current.employees[e.ma];have[impEntryKey(m?impName(m):'?'+e.ma,e)]=true;});
+  (data.entries||[]).forEach(function(e,i){
+    if(!e||!src[e.ma])return;var k=impEntryKey(impName(src[e.ma]),e);
+    plan.entries.push({id:'en'+i,src:e,exists:!!have[k],label:(e.dat||'?')+' · '+(src[e.ma].vn||'')+' '+(src[e.ma].nl||'')+' · '+(e.start||'')+'–'+(e.end||'')+' · '+(e.h||0)+' h'});have[k]=true;
+  });
+  var ids={};current.arbeitsberichte.forEach(function(r){ids[String(r&&r.id)]=true;});
+  (data.arbeitsberichte||[]).forEach(function(r,i){
+    if(!r)return;
+    plan.reports.push({id:'be'+i,src:r,exists:!!ids[String(r.id)],label:(r.datum||'?')+' · '+(r.baustelle||'')});ids[String(r.id)]=true;
+  });
+  ['fotos','protokolle','dokumente'].forEach(function(g){
+    var seen={};(current[g]||[]).forEach(function(x){seen[impRecordKey(current.employees,x)]=true;});
+    (data[g]||[]).forEach(function(x,i){
+      if(!x)return;var k=impRecordKey(src,x);
+      plan[g].push({id:g+i,src:x,exists:!!seen[k],label:[x.datum||x.dat,x.baustelle,x.nr||x.name||x.notiz].filter(Boolean).join(' · ')||g});seen[k]=true;
+    });
+  });
+  return plan;
+}
+// Ergänzt ausschließlich ausgewählte, noch nicht vorhandene Datensätze.
+function applyImportPlan(current,plan,selected){
+  var out={employees:current.employees.slice(),baustellen:current.baustellen.slice(),entries:current.entries.slice(),arbeitsberichte:current.arbeitsberichte.slice(),added:{employees:0,projects:0,entries:0,reports:0,fotos:0,protokolle:0,dokumente:0}};
+  var map={};
+  function mapEmp(old){
+    old=Number(old);if(map.hasOwnProperty(old))return map[old];
+    var src=plan.source[old];if(!src)return -1;
+    var found=impFindEmp(out.employees,src);
+    if(found<0){out.employees.push(JSON.parse(JSON.stringify(src)));found=out.employees.length-1;out.added.employees++;}
+    map[old]=found;return found;
+  }
+  function chosen(list){return list.filter(function(x){return !x.exists&&selected[x.id];});}
+  chosen(plan.employees).forEach(function(x){mapEmp(x.idx);});
+  chosen(plan.projects).forEach(function(x){out.baustellen.push(JSON.parse(JSON.stringify(x.src)));out.added.projects++;});
+  chosen(plan.entries).forEach(function(x){var c=JSON.parse(JSON.stringify(x.src));c.ma=mapEmp(c.ma);out.entries.push(c);out.added.entries++;});
+  chosen(plan.reports).forEach(function(x){
+    var c=JSON.parse(JSON.stringify(x.src));
+    c.mitarbeiterIds=(c.mitarbeiterIds||[]).map(mapEmp).filter(function(i){return i>=0;});
+    (c.zeiten||[]).forEach(function(z){z.ma=mapEmp(z.ma);});
+    out.arbeitsberichte.unshift(c);out.added.reports++;
+  });
+  ['fotos','protokolle','dokumente'].forEach(function(g){
+    out[g]=(current[g]||[]).slice();
+    chosen(plan[g]||[]).forEach(function(x){
+      var c=JSON.parse(JSON.stringify(x.src));
+      if(typeof c.ma==='number'){var m=mapEmp(c.ma);if(m>=0)c.ma=m;}
+      out[g].push(c);out.added[g]++;
+    });
+  });
+  return out;
+}
+function impEl(tag,text,css){var el=document.createElement(tag);if(text!=null)el.textContent=text;if(css)el.style.cssText=css;return el;}
+function showImportPreview(data,onReplace){
+  var plan=buildImportPlan(currentSyncPayload(),data),boxes={};
+  var old=document.getElementById('impPreview');if(old)old.remove();
+  var wrap=impEl('div',null,'position:fixed;inset:0;background:rgba(0,0,0,.45);z-index:9999;overflow:auto;padding:16px');wrap.id='impPreview';
+  var card=impEl('div',null,'background:#fff;color:#111;border-radius:12px;padding:16px;max-width:420px;margin:0 auto;font-size:13px');
+  card.appendChild(impEl('h3','Import-Vorschau','margin-bottom:4px'));
+  card.appendChild(impEl('p','Noch wurde nichts geändert. Vorhandene Datensätze werden übersprungen, nichts wird überschrieben.','color:#666;margin-bottom:8px'));
+  [['employees','Mitarbeiter'],['projects','Projekte'],['entries','Arbeitszeiten'],['reports','Arbeitsberichte'],['fotos','Fotos'],['protokolle','Prüfprotokolle'],['dokumente','Dokumente']].forEach(function(g){
+    var list=plan[g[0]];if(!list.length)return;
+    card.appendChild(impEl('div',g[1]+' ('+list.filter(function(x){return !x.exists;}).length+' neu von '+list.length+')','font-weight:600;margin:10px 0 4px'));
+    list.forEach(function(x){
+      var row=impEl('label',null,'display:flex;gap:8px;padding:3px 0;'+(x.exists?'color:#999':''));
+      var cb=document.createElement('input');cb.type='checkbox';cb.checked=!x.exists;cb.disabled=x.exists;boxes[x.id]=cb;
+      row.appendChild(cb);row.appendChild(impEl('span',x.label+(x.exists?' (bereits vorhanden)':'')));card.appendChild(row);
+    });
+  });
+  function btn(text,fn){var b=impEl('button',text,'width:100%;margin-top:8px;padding:10px;border-radius:8px;border:1px solid #ccc;background:#fff;color:#111;font-size:14px');b.onclick=fn;card.appendChild(b);}
+  btn('Ausgewählte ergänzen',function(){
+    var sel={};Object.keys(boxes).forEach(function(k){sel[k]=boxes[k].checked;});
+    wrap.remove();commitImport(plan,sel);
+  });
+  if(onReplace)btn('Stattdessen ALLES durch die Datei ersetzen',function(){
+    if(confirm('Wirklich den gesamten Datenbestand durch diese Datei ersetzen?')){wrap.remove();onReplace();}
+  });
+  btn('Abbrechen',function(){wrap.remove();});
+  wrap.appendChild(card);document.body.appendChild(wrap);
+}
+function commitImport(plan,selected){
+  if(!retainRecoveryCopy()){alert('Vorheriger Stand konnte nicht gesichert werden. Import abgebrochen.');return;}
+  var out=applyImportPlan(currentSyncPayload(),plan,selected),a=out.added;
+  employees=out.employees;baustellen=out.baustellen;entries=out.entries;arbeitsberichte=out.arbeitsberichte;fotos=out.fotos;protokolle=out.protokolle;dokumente=out.dokumente;
+  if(!saveLocal()){alert('Import konnte nicht lokal gespeichert werden.');return;}
+  var text='Ergänzt: '+a.employees+' Mitarbeiter, '+a.projects+' Projekte, '+a.entries+' Arbeitszeiten, '+a.reports+' Berichte, '+a.fotos+' Fotos, '+a.protokolle+' Protokolle, '+a.dokumente+' Dokumente.';
+  Promise.resolve(pushToCloud()).then(function(ok){alert(text+(ok?' Cloud bestätigt.':' Nur lokal, Cloud NICHT bestätigt. Bitte Backup exportieren.'));refreshAll();});
+}
+
 function importBackup(event){
   var input=event&&event.target;
   var file=input&&input.files&&input.files[0];
@@ -2852,8 +3024,10 @@ function importBackup(event){
   reader.onload=function(e){
     try{
       var data=JSON.parse(e.target.result);
+      if(input)input.value='';
+      if(data.recoveryMode==='merge'){showImportPreview(data,null);return;}
+      showImportPreview(data,function(){
       if(!retainRecoveryCopy()){alert('Vorheriger Stand konnte nicht gesichert werden. Import abgebrochen.');return;}
-      if(data.recoveryMode==='merge'){importRecoveryMerge(data,input);return;}
       if(!completeSyncPayload(data)||suspiciousClear(currentSyncPayload(),data)){alert('Backup unvollständig oder enthält leere bisher gefüllte Listen. Import abgebrochen.');return;}
       if(data.APP_PIN)APP_PIN=data.APP_PIN;
       if(Array.isArray(data.employees))employees=data.employees;
@@ -2877,6 +3051,7 @@ function importBackup(event){
         if(input)input.value='';
         alert('Backup lokal importiert. Cloud-Synchronisierung nicht bestätigt. Bitte Backup sichern.');
         location.reload();
+      });
       });
     }catch(err){
       console.error('Backup-Import fehlgeschlagen:',err);
@@ -2938,7 +3113,7 @@ function exportPDF(){
     doc.text(monthNames[currentMonth]+' '+currentYear,M,y);y+=7;
     doc.setFont('helvetica','normal');doc.setFontSize(10);doc.setTextColor(60,60,60);
     var summ='Gesamt: '+s.totalH.toFixed(2).replace('.',',')+' h     '+s.ubLabel+': '+(s.ub>=0?'+':'')+s.ub.toFixed(2).replace('.',',')+' h     Kranktage: '+s.krankT;
-    if(s.ma&&s.urlG!==null)summ+='     Urlaub übrig: '+(s.ma.urlaub-s.urlG)+'/'+s.ma.urlaub;
+    if(s.ma&&s.urlG!==null&&s.ma.urlaub>0)summ+='     Urlaub übrig: '+(s.ma.urlaub-s.urlG)+'/'+s.ma.urlaub;
     doc.text(summ,M,y);y+=4;
     if(s.ma){doc.setFontSize(7);doc.setTextColor(120,95,40);doc.text('Rechnerischer Prüfwert; keine automatische Anerkennung/Verrechnung von Überstunden oder Minusstunden.',M,y+2);y+=6;doc.setFontSize(10);doc.setTextColor(60,60,60);}
     var head=s.allMA?[['Datum','Typ','Mitarbeiter','Start','Ende','Pause','Netto','Ort / Notiz']]
@@ -3014,7 +3189,7 @@ function exportPDFprint(){
     +(s.ma?'<div class="meta">'+s.ma.vn+' '+s.ma.nl+(s.ma.rolle?' · '+s.ma.rolle:'')+'</div>':'')
     +'</div><div style="font-size:10px;color:#888">Erstellt am '+new Date().toLocaleDateString('de-DE')+'</div></div>'
     +'<div class="period">'+monthNames[currentMonth]+' '+currentYear+'</div>'
-    +'<div class="summary"><b>Gesamt:</b> '+s.totalH.toFixed(2).replace('.',',')+' h &nbsp;&nbsp; <b>'+s.ubLabel+':</b> '+(s.ub>=0?'+':'')+s.ub.toFixed(2).replace('.',',')+' h &nbsp;&nbsp; <b>Kranktage:</b> '+s.krankT+(s.ma&&s.urlG!==null?' &nbsp;&nbsp; <b>Urlaub übrig:</b> '+(s.ma.urlaub-s.urlG)+'/'+s.ma.urlaub:'')+'</div>'
+    +'<div class="summary"><b>Gesamt:</b> '+s.totalH.toFixed(2).replace('.',',')+' h &nbsp;&nbsp; <b>'+s.ubLabel+':</b> '+(s.ub>=0?'+':'')+s.ub.toFixed(2).replace('.',',')+' h &nbsp;&nbsp; <b>Kranktage:</b> '+s.krankT+(s.ma&&s.urlG!==null&&s.ma.urlaub>0?' &nbsp;&nbsp; <b>Urlaub übrig:</b> '+(s.ma.urlaub-s.urlG)+'/'+s.ma.urlaub:'')+'</div>'
     +(s.ma?'<div class="summary">Rechnerischer Prüfwert; keine automatische Anerkennung/Verrechnung von Überstunden oder Minusstunden.</div>':'')
     +'<table><thead><tr><th>Datum</th><th>Typ</th>'+(s.allMA?'<th>Mitarbeiter</th>':'')
     +'<th style="text-align:center">Start</th><th style="text-align:center">Ende</th><th style="text-align:center">Pause</th><th style="text-align:right">Netto</th><th>Ort / Notiz</th></tr></thead><tbody>'
@@ -3098,7 +3273,10 @@ function completeSyncPayload(data){
     typeof data.APP_PIN==='string';
 }
 function suspiciousClear(before,after){
-  return SYNC_ARRAYS.some(function(k){return Array.isArray(before[k])&&before[k].length>0&&Array.isArray(after[k])&&after[k].length===0;});
+  // Deleting the last record of a list is fine when it moved to the trash bin.
+  var bin=function(s){return ((s&&s.firma&&s.firma.papierkorb)||[]).length;};
+  var trashed=bin(after)>bin(before);
+  return SYNC_ARRAYS.some(function(k){return Array.isArray(before[k])&&before[k].length>0&&Array.isArray(after[k])&&after[k].length===0&&!(trashed&&before[k].length===1);});
 }
 function blockCloudSync(reason){
   cloudConflict=reason;
@@ -3187,7 +3365,7 @@ function pushToCloud(){
         throw new Error('SYNC_CONFLICT');
       }
       // update replaces top-level business fields while preserving unrelated draft fields.
-      tx.update(docRef,Object.assign({},candidate,{savedAt:new Date().toISOString()}));
+      tx.update(docRef,Object.assign({},candidate,{savedAt:new Date().toISOString(),schemaVersion:2,rev:(Number(snap.data().rev)||0)+1}));
     });
   }).then(function(){
     cloudBaseline=candidate;
@@ -3290,7 +3468,47 @@ function initFirebase(){
     docRef=db.collection('arbeitszeit').doc(COMPANY_ID);
     firebaseReady=true;
     updateCloudBadge();
-    docRef.onSnapshot({includeMetadataChanges:true},function(snap){
+    if(AUTH_REQUIRED)startAuthGate();else startSync();
+  }catch(e){
+    console.warn('Firebase-Init fehlgeschlagen:',e);
+    firebaseReady=false;
+    updateCloudBadge();
+  }
+}
+// Google sign-in in front of cloud access. Switch on only together with firebase/auth-gate.rules.
+var AUTH_REQUIRED=false;
+var stopSync=null;
+function authGate(message,signedIn){
+  var g=document.getElementById('authGate');
+  if(message===null){if(g)g.style.display='none';return;}
+  if(!g){
+    g=document.createElement('div');g.id='authGate';
+    g.style.cssText='position:fixed;inset:0;z-index:100000;background:#f5f5f3;display:flex;align-items:center;justify-content:center;padding:20px';
+    g.innerHTML='<div class="login-card"><div style="font-size:40px;margin-bottom:12px">🔒</div><div style="font-size:18px;font-weight:700;margin-bottom:8px">Anmeldung erforderlich</div><div id="authMsg" style="font-size:13px;color:#888;margin-bottom:16px"></div><button class="btn" id="authBtn" type="button"></button></div>';
+    document.body.appendChild(g);
+  }
+  g.style.display='flex';
+  document.getElementById('authMsg').textContent=message;
+  var b=document.getElementById('authBtn');
+  b.textContent=signedIn?'Abmelden':'Mit Google anmelden';
+  b.onclick=function(){
+    if(signedIn){firebase.auth().signOut();return;}
+    firebase.auth().signInWithPopup(new firebase.auth.GoogleAuthProvider()).catch(function(err){authGate('Anmeldung fehlgeschlagen: '+(err.code||err.message),false);});
+  };
+}
+function startAuthGate(){
+  authGate('Bitte melde dich mit deinem freigeschalteten Google-Konto an.',false);
+  firebase.auth().onAuthStateChanged(function(user){
+    if(stopSync){stopSync();stopSync=null;}
+    cloudSynced=false;
+    if(!user){authGate('Bitte melde dich mit deinem freigeschalteten Google-Konto an.',false);return;}
+    authGate('Prüfe Freigabe für '+user.email+' …',true);
+    startSync();
+  });
+}
+function startSync(){
+    stopSync=docRef.onSnapshot({includeMetadataChanges:true},function(snap){
+      if(AUTH_REQUIRED&&!snap.metadata.fromCache)authGate(null);
       if(snap.metadata.fromCache||snap.metadata.hasPendingWrites||cloudConflict||cloudWriteInFlight)return;
       if(!snap.exists||!completeSyncPayload(snap.data())){
         blockCloudSync('Cloud-Dokument fehlt oder ist unvollständig. Keine automatische Initialisierung.');
@@ -3326,14 +3544,10 @@ function initFirebase(){
       refreshAll();
     }, function(err){
       console.warn('Firestore-Verbindung:',err);
-      firebaseReady=false;
+      if(AUTH_REQUIRED&&err.code==='permission-denied')authGate('Dieses Konto ist nicht freigeschaltet.',true);
+      else firebaseReady=false;
       updateCloudBadge();
     });
-  }catch(e){
-    console.warn('Firebase-Init fehlgeschlagen:',e);
-    firebaseReady=false;
-    updateCloudBadge();
-  }
 }
 
 // ============ START ============
@@ -3522,7 +3736,7 @@ function protFotoOnChange(){protFotoCount();}
 function removeProtFoto(url){
   if(!confirm('Dieses Foto aus der Baudokumentation entfernen?\n(Wird auch aus der Galerie entfernt)'))return;
   var i=fotos.findIndex(function(f){return f.url===url;});
-  if(i>=0){fotos.splice(i,1);saveData();}
+  if(i>=0){toTrash({fotos:[fotos[i]]},'Foto '+(fotos[i].baustelle||''));fotos.splice(i,1);saveData();}
   protFotoCount();
   renderProtFotoThumbs();
 }
@@ -3948,6 +4162,7 @@ function editProtokoll(i){
 }
 function deleteProtokoll(i){
   if(!confirm('Protokoll „'+(protokolle[i].nr||protokolle[i].baustelle||'')+'" löschen?'))return;
+  toTrash({protokolle:[protokolle[i]]},'Prüfprotokoll '+(protokolle[i].nr||protokolle[i].baustelle||''));
   protokolle.splice(i,1);saveData();renderProtokollListe();
 }
 function openProtokollForm(p){
@@ -5349,6 +5564,7 @@ function duplicateArbeitsbericht(i){
 function deleteArbeitsbericht(i){
   var p=arbeitsberichte[i];if(!p)return;
   if(!confirm('Arbeitsbericht vom '+fmtDateDE(p.datum)+' wirklich löschen?\n\nDie zugehörigen Baustellenfotos bleiben erhalten.'))return;
+  toTrash({arbeitsberichte:[p]},'Arbeitsbericht '+(p.datum||'')+' '+(p.baustelle||''));
   arbeitsberichte.splice(i,1);
   if(editingBerichtIdx===i)editingBerichtIdx=-1;
   saveData();renderBdBerichte();

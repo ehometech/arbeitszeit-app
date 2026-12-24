@@ -1,0 +1,39 @@
+// Google sign-in plus write guard for the single-document data model. Emulator-tested; NOT deployed.
+// Every member can read the whole document; per-employee separation needs target.rules.
+// Publish only AFTER the app version that sends schemaVersion/rev is live, otherwise all writes are rejected.
+// DO NOT replace the existing ruleset with this file. This Firebase project also holds data of other
+// tools (collection grundriss_projekte). Keep their blocks and only replace the arbeitszeit rules.
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    match /arbeitszeit/firma1 {
+      function onlyDrafts() {
+        return request.resource.data.diff(resource.data).affectedKeys()
+          .hasOnly(['protDraft','protDraftSavedAt','berichtDraft','berichtDraftSavedAt']);
+      }
+      function versioned() {
+        return request.resource.data.schemaVersion >= 2 && request.resource.data.rev == resource.data.get('rev', 0) + 1;
+      }
+      function trashed() {
+        return request.resource.data.get('firma', {}).get('papierkorb', []).size() > resource.data.get('firma', {}).get('papierkorb', []).size();
+      }
+      // A list may only become empty if its single last record moved to the trash bin.
+      function kept(f) {
+        return resource.data.get(f, []).size() == 0 || request.resource.data.get(f, []).size() > 0
+          || (resource.data.get(f, []).size() == 1 && trashed());
+      }
+      function nothingEmptied() {
+        return kept('employees') && kept('entries') && kept('baustellen') && kept('arbeitsberichte')
+          && kept('fotos') && kept('protokolle') && kept('dokumente');
+      }
+      // A member is a verified Google account with a document az_members/<email>, created in the console.
+      function member() {
+        return request.auth != null && request.auth.token.email_verified == true
+          && exists(/databases/$(database)/documents/az_members/$(request.auth.token.email));
+      }
+      allow read: if member();
+      allow create, delete: if false;
+      allow update: if member() && (onlyDrafts() || (versioned() && nothingEmptied()));
+    }
+  }
+}
